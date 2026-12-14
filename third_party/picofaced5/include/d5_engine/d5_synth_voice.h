@@ -486,7 +486,11 @@ public:
                 // the chip's sawtooth: the finished square (resonance included)
                 // ring-modulated by a phase-locked cosine of the fundamental,
                 // on the UNSHIFTED phase (munt cpp:256-259)
-                o *= fast_cos(phase);
+                // fm1-d50: inverted against the square, as Roland's D-50 VST has it. A saw with a square an octave above it
+                // (where the saw's octave-up fundamental meets the square's) sums 8.4 dB under the two powers there and summed
+                // 2.7 dB over here; and in ring structure 2 the VST's P1 + ring of two saws, which reads the same sign, sat 1.6 dB
+                // under ours at unison.
+                o *= -fast_cos(phase);
             }
 
             phase += inc * pitch;
