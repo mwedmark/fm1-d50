@@ -617,7 +617,13 @@ private:
 #endif
     static constexpr float kCutoffCeiling = D5_CUTOFF_CEILING;
     static constexpr float kCutoffFloor = 46.0f;   // fm1-d50: below it the VST's partial is silent
-    static constexpr float kCutoffMax = 272.0f;   // fm1-d50: munt's LA32 range is 240; the D-50's key-following cap reaches 264 at C1
+#ifndef D5_CUTOFF_MAX
+// fm1-d50: the chip's cutoff register stops at 240 (munt's LA32 range), whatever the key-following cap above allows (264 at C1).
+// Roland's D-50 VST, saw at note 24, resonance 30: the resonance peak climbs 2691 / 3201 / 3807 Hz at panel 88 / 90 / 92 and
+// stays at 3975 Hz from 94 to 100 (chip 243..255 all read as 240); 272 here let it run on to the 5.5 kHz sample floor.
+#define D5_CUTOFF_MAX 240.0f
+#endif
+    static constexpr float kCutoffMax = D5_CUTOFF_MAX;
     float edge_frac_ = 0.5f;       // cosine edge as fraction of the period
     float inv_edge_ = 2.0f;        // 1/edge_frac_, a block constant
     float inv_res_ = 2.0f;         // the resonance's: 1/max(edge_frac_, its floor)
