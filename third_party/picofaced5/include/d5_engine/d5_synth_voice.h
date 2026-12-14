@@ -298,6 +298,18 @@ public:
         res_on_ = false;
         if (cv > 128.0f) {
             edge_frac_ = 0.5f * fast_exp2(-(cv - 128.0f) * (1.0f / 16.0f));
+            // fm1-d50: the edge is never shorter than 2.5 output samples. Roland's D-50 VST rolls a cutoff-100 saw or square off at
+            // the same frequencies whatever the note (-1 dB at 6 kHz, -3 at 8, -6 at 11, -10 at 13.5 against an ideal edge, notes
+            // 24..60), which a half-cosine edge of 2.5 samples at 32 kHz gives; the edge measured in periods alone (cap 240..264)
+            // left the top octave 4..25 dB too bright and aliasing at high notes. Block rate, no per-sample cost.
+#ifndef D5_EDGE_MIN_SAMPLES
+#define D5_EDGE_MIN_SAMPLES 2.5f
+#endif
+            {
+                float emin = D5_EDGE_MIN_SAMPLES * inc_ * mod.pitch;
+                if (emin > 0.5f) emin = 0.5f;
+                if (edge_frac_ < emin) edge_frac_ = emin;
+            }
             inv_edge_ = 1.0f / edge_frac_;
             if (spec_.resonance > 0.0f) {
                 res_on_ = true;
