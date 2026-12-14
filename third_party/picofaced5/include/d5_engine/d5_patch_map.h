@@ -90,6 +90,15 @@ inline float atfold(uint8_t v) {
     return static_cast<float>(raw - 7) * (1.0f / 7.0f);
 }
 
+// fm1-d50: the PW and TVF aftertouch ranges in the D-50 kernel's steps (v1.06 0x10CE / 0x113B): |r| becomes r + (r >> 1),
+// 0, 1, 3, 4, 6, 7, 9, 10 of 10, not r / 7. Full range is unchanged (the VST's full-pressure fits stay as they are).
+inline float atfold_rom(uint8_t v) {
+    const int raw = v > 14 ? 14 : v;
+    const int r = raw < 7 ? 7 - raw : raw - 7;
+    const float q = static_cast<float>(r + (r >> 1)) * 0.1f;
+    return raw < 7 ? -q : q;
+}
+
 // The second curve family, from the same battery: 101 entries spanning
 // exactly 0..1.0 in the firmware's Q15 unit, sitting immediately after the
 // keyfollow table at 0xE28D8. Roughly x^1.8 -- convex, but nothing like the
@@ -384,8 +393,8 @@ inline void map_partial(const uint8_t* p, int index, VoiceSpec& v,
     v.tva_lfo[index] = lfo_route(p[51], p[52]);
     // The three aftertouch ranges, panel -7..+7 stored 0..14, folded to
     // -1..+1: PW depth (offset 12), TVF (34), TVA (53).
-    v.pw_at[index]  = static_cast<float>(atfold(p[12]));
-    v.tvf_at[index] = static_cast<float>(atfold(p[34]));
+    v.pw_at[index]  = atfold_rom(p[12]);
+    v.tvf_at[index] = atfold_rom(p[34]);
     v.tva_at[index] = static_cast<float>(atfold(p[53]));
     // WG Mod Bend Mode, offset 5: how far the pitch wheel reaches this
     // partial at all (IC25 0x0E4D, mode & 3, zero skips). OFF mutes it --

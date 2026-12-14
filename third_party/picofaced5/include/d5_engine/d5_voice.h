@@ -436,7 +436,12 @@ public:
             // from depth 50 on), the cutoff swings kTvfLfoUnits chip units,
             // and the amplitude ducks kTvaLfoDb dB peak to peak, downward
             // from the static level.
-            mod_[i].pw = kPwLfoSwing * spec_.pw_lfo[i].depth * lfo_value(l, spec_.pw_lfo[i])
+            // fm1-d50: the PW LFO only narrows the pulse from its base (D-50 kernel v1.06 0x10CE: (lfo + 0x4000) * (2d + d/2) * 257
+            // >> 16, unipolar), at most kPwLfoSwing of the register at depth 100 (the VST's 143 units from base 0); an inverted route runs the same span
+            // in counter-phase.
+            const float pw_d = spec_.pw_lfo[i].depth;
+            mod_[i].pw = kPwLfoSwing * 0.5f * (pw_d < 0.0f ? -pw_d : pw_d)
+                           * (1.0f + (pw_d < 0.0f ? -1.0f : 1.0f) * lfo_value(l, spec_.pw_lfo[i]))
                        + 0.65f * spec_.pw_at[i] * at_;
             mod_[i].cutoff = (kTvfLfoUnits / 100.0f) * spec_.tvf_lfo[i].depth * lfo_value(l, spec_.tvf_lfo[i])
                            + 0.85f * spec_.tvf_at[i] * at_;   // VST: range 14 at full pressure lifts the centroid 583 -> 1018 Hz
