@@ -106,7 +106,7 @@ private:
 inline constexpr float kLowEqFreq[16] = {
     63, 75, 88, 105, 125, 150, 175, 210, 250, 300, 350, 420, 500, 600, 700, 840};
 #ifndef D5_EQ_HIGH_SHELF
-#define D5_EQ_HIGH_SHELF 1   // fm1-d50 (issue #97): 1 a cut in the high band is a shelf, 0 every high band the peak with its Q as before
+#define D5_EQ_HIGH_SHELF 0   // fm1-d50: 0 every high band the peak with its Q (VC-1 and the VST: a cut is a dip, -12 at 2 kHz Q 4 reads -7.4 / -7.2 / -1.8 dB at 1.6 / 2.5 / 4 kHz on the VST, -8.1 / -7.9 / -2.7 here; the shelf read -3.7 / -8.3 / -11.0); 1 the shelf of issue #97
 #endif
 inline constexpr float kHighEqFreq[22] = {
     250, 300, 350, 420, 500, 600, 700, 840, 1000, 1200, 1400, 1700,
