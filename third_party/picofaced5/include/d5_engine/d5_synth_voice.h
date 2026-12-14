@@ -374,7 +374,10 @@ public:
             const float dm = pulse_frac_ > edge_frac_ ? pulse_frac_ : edge_frac_;
             const float ls = fast_log2(0.25f / (ds * (1.0f - ds)));
             const float lm = dm == ds ? ls : fast_log2(0.25f / (dm * (1.0f - dm)));
-            const float g = 0.1128f * (lm - ls) + (spec_.waveform == Waveform::kSquare ? 0.47f * ls : 0.0f);
+// fm1-d50: no static compensation. The VST's pulse keeps its height, not its level: its AC level is 4d(1-d) of the square's
+            // (panel 50 -3.6 dB, panel 100 -9.1 dB, DC left out); the earlier "level stays flat" read the full band with the pulse's DC
+            // in it. What the PW LFO adds still gets its 0.1128 (a quarter of the old static law), which the swing measurements keep.
+            const float g = 0.1128f * (lm - ls);
             pw_gain_ = g == 0.0f ? 1.0f : fast_exp2(g);   // fm1-d50: no libm pow per block
         }
     }
