@@ -98,6 +98,20 @@ public:
         phase_ = 0.0f;
         active_ = true;
         freq_ = 440.0f * std::pow(2.0f, (note - 69.0f) / 12.0f) * detune;
+#ifndef D5_SYNTH_PITCH_QUANT
+#define D5_SYNTH_PITCH_QUANT 1
+#endif
+#if D5_SYNTH_PITCH_QUANT
+        // fm1-d50: the chip's pitch is a whole 1/1024 octave, truncated, and 0.24 cents under the exact. Roland's D-50 VST, a square
+        // at every note 24..96: from note 60 up its error against the exact pitch repeats every three semitones (+0.24 / +0.61 /
+        // +1.00 cents, 85 1/3 units a semitone), which this predicts within 0.45 cents (mean 0.1); below note 60 a second,
+        // octave-periodic error of up to 3 cents is left (not modelled).
+        {
+            const float oct = note * (1.0f / 12.0f) + (detune > 0.0f && detune != 1.0f ? fast_log2(detune) : 0.0f);
+            const float pu = static_cast<float>(static_cast<int>(oct * 1024.0f + 1e-3f));
+            freq_ = 440.0f * std::pow(2.0f, pu * (1.0f / 1024.0f) - 69.0f / 12.0f) * 0.99986137f;
+        }
+#endif
         // No per-waveform pitch offset here: the D-50 firmware is
         // waveform-blind on the pitch path (proven: the only coarse/fine
         // ingestion is ic25 0x0357-0x03E3, and 0x2480 pins the neutral
