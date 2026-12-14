@@ -367,21 +367,23 @@ public:
     }
 
 private:
-    // fm1-d50 (issue #103): the balance's dry and wet gains in the reverb's crossfade -- the wet full from 50 up, the dry full up to
-    // 50 -- scaled to the power of the plain fade (1 - b, b), so the level stays where it was and only the wet's share moves. The
-    // plain fade left 38 factory patches on Chorus 1 narrower than Synthmania's real D-50 demos, the more so the lower the balance
-    // (-2.1 dB side to mid at balance 10-34, -1.4 at 35-59, -0.1 at 60-100); with this, -0.6 / -0.7 / -0.3. Balance 0 and 100 are
-    // as before. D5_CHORUS_PLAIN_FADE restores the plain fade.
+    // fm1-d50 (issue #103) had the reverb's crossfade here, scaled to the plain fade's power, from Synthmania's real D-50 demos (38
+    // factory patches on Chorus 1 were narrower than those with the plain fade); the VST's law below keeps that wet share (its
+    // dry-to-wet ratio is within 1 dB of it) and adds the VST's level. D5_CHORUS_PLAIN_FADE restores the plain fade.
     void mix_gains() {
         const float b = clamp01(spec_.balance);
 #ifdef D5_CHORUS_PLAIN_FADE
         dry_g_ = 1.0f - b;
         wet_g_ = b;
 #else
-        const float w = b < 0.5f ? 2.0f * b : 1.0f, d = b > 0.5f ? 2.0f * (1.0f - b) : 1.0f;
-        const float k = std::pow(((1.0f - b) * (1.0f - b) + b * b) / (w * w + d * d), 0.5f);
-        dry_g_ = d * k;
-        wet_g_ = w * k;
+        // fm1-d50: Roland's D-50 VST (Chorus 1, one tone; the balance-50 render is 0.80 dry + 0.80 wet-only to -55 dB, and the
+        // dry and wet taps of balance 10 and 25 against the dry read 0.96 / 0.17 and 0.90 / 0.43): the wet rises 1.6 x balance to
+        // 0.8 at 50 while the dry falls to 0.8, and the upper half mirrors it. Width as the VST's at 25 / 50 / 75 (side to mid
+        // -9.4 / -3.2 / +1.0 dB VST, -8.4 / -3.1 / +0.9 here); the level at 50 now 1 dB above 25 and 75, as there.
+        const float lo = b < 0.5f ? b : 1.0f - b;
+        const float near = 1.0f - 0.4f * lo, far = 1.6f * lo;
+        dry_g_ = b < 0.5f ? near : far;
+        wet_g_ = b < 0.5f ? far : near;
 #endif
     }
     float dry_g_ = 0.5f, wet_g_ = 0.5f;
