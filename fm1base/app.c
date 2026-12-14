@@ -21,6 +21,7 @@ typedef struct {
 #define SETUP_STORE_SAVE 0x01u           /* the internal memory kept in the flash only with SAVE; 0 (the default): by itself after a dump */
 #define SETUP_VOICES_SHIFT 1u            /* the polyphony cap (issue #8): 16 less each tone's voices at most, so 0 (an older record) is 16 */
 #define SETUP_VOICES_MASK (15u << SETUP_VOICES_SHIFT)
+#define SETUP_OUT_D50 0x20u              /* the Output setting (ours): the D-50's routing; 0 (the default, and an older record) MIXED: d50.h d50_output_mixed */
 #define SET_OLD_BYTES 8u                 /* the record before midi (one without it loads, with midi 0: channel 1, omni on) */
 #define SET_V2_BYTES 12u                 /* the record before tune and transpose (#57): it loads, with 440.0 Hz and no transpose */
 #define MIDI_CHANNEL 0x0Fu               /* the basic channel, 0 .. 15 (1 .. 16 on the screen): also the SysEx device ID, as the D-50's */
@@ -424,8 +425,9 @@ static void settings_load(void)
         set.magic = SET_MAGIC;
     }
     set.midi &= MIDI_CHANNEL | MIDI_OMNI_OFF | MIDI_CONTROL_MASK | MIDI_LOCAL_OFF;   /* (Control was masked away before: #60, #67) */
-    set.setup &= SETUP_STORE_SAVE | SETUP_VOICES_MASK;
+    set.setup &= SETUP_STORE_SAVE | SETUP_VOICES_MASK | SETUP_OUT_D50;
     d50_voices(setup_voices());
+    d50_output_mixed(!(set.setup & SETUP_OUT_D50));
     if (set.vcurve < -VCURVE_MAX || set.vcurve > VCURVE_MAX)
         set.vcurve = 0;
     touch_curve(set.vcurve);                     /* (lib/touch.c keeps it over touch_on) */
@@ -696,7 +698,7 @@ static struct {
     uint8_t pressure;                            /* the aftertouch last sent from the keys (issue #5) */
     uint8_t redraw;
     uint8_t lcd_msg;                             /* the message in the LCD (#25): 0 the panel's, LCD_MSG_COMPLETE, LCD_MSG_ERROR | its number */
-    uint8_t home_long;                         /* HOME held long enough to have changed the LCD's colours (this press) */
+    uint8_t home_long;                         /* HOME held long enough to have shown or hidden the D-50's LCD (this press) */
     uint32_t home_ms;                            /* when HOME was pressed */
     uint8_t save_long;                           /* SAVE held long enough to have written the patch (this press: #83) */
     uint32_t save_ms;                            /* when SAVE was pressed */
@@ -704,9 +706,8 @@ static struct {
     int8_t tune_off;                            /* Master Tune 0..100 (#54) less 50 (so 0 = 440.0 Hz): the panel's kept in set (#57), RPN 1's not */
     uint8_t tx_program;                         /* with Local off, the program change the encoders send (#67), 0..63 */
     int8_t transpose;                            /* Key Transpose -12..12 (#54) */
-    uint8_t lower;                               /* the selected tone, the joystick's X: 0 the upper, 1 the lower (#58) */
-    uint8_t page;                                /* the edit page (#31): d50_lcd.h LCD_PAGE_*, LCD_PAGE_PLAY none */
-    uint8_t cursor;                              /* the value K2 changes on a page of more than four (#8's EQ: K1 moves it) */
+    uint8_t target;                              /* SEL's edit target: T_ALL, T_UPPER, T_LOWER (the joystick's X: the lower with T_LOWER) */
+    uint8_t page;                                /* the page shown: P_* (P_HOME the preset browser) */
     uint8_t xfer_item;                           /* the Data Transfer page's item: d50.h D50_XFER_* (K1) */
     uint8_t xfer_on;                             /* a transfer started from the page is under way (d50_transfer) */
     uint32_t boot_until;                         /* the power-on message (#81) until this plat_ms; 0 when it has gone */
@@ -744,7 +745,7 @@ static int32_t patch_edit(uint32_t at, int32_t step, int32_t lo, int32_t hi)
     ui.redraw = 1;
     return v;
 }
-/* The MIDI page's values (issue #51, lcd_pages' own): 0 the basic channel (0..15), 1 omni (1 on), 2 Control (#60), 3 Local (1 on, #67) */
+/* The MIDI page's values (issue #51): 0 the basic channel (0..15), 1 omni (1 on), 2 Control (#60), 3 Local (1 on, #67) */
 static void midi_values(uint8_t *v)
 {
     v[0] = (uint8_t)(set.midi & MIDI_CHANNEL);
@@ -790,76 +791,234 @@ static void transfer_start(void)
     if (d50_transfer(ui.xfer_item)) {
         ui.xfer_on = 1;
         app_say("TRANSFER", ui.xfer_item == D50_XFER_LOAD || ui.xfer_item == D50_XFER_LOAD_O ? "WAITING" : "SENDING");
-        ui.msg_until = 0;                        /* (the page says it: lcd_transfer_screen) */
+        ui.msg_until = 0;                        /* (the page says it: SET_XSTATE) */
     } else {
         app_say("NO D-50 DATA", "");
     }
 }
-/* Where a page's bytes are in the temporary area: the patch block's (#31), or the selected tone's common block (#8: the tone K4 chose on
- * the play screen, as the D-50's UPPER and LOWER keys choose the tone its tone pages edit) */
-static uint32_t page_base(const lcd_page_t *g)
+/* The panel's pages (the big-text GUI): a title, then the four knobs' values, K1 top left, K2 top right, K3 bottom left, K4 bottom
+ * right. EDIT, ENV, LFO, FX, SEQ and GLO each open their first page, and step through their pages when pressed again; HOME is the
+ * preset browser. A knob of a partial's or a tone's page edits the target SEL chose: ALL (the four partials, both tones), UPPER or
+ * LOWER, each byte moved by the step within the D-50's range (a DT1 each: patch_edit), so a patch keeps its own balance between them;
+ * the value shown is the target's first partial's or tone's. The bytes are the temporary area's (d5_patch_map.h, docs/D50-FIRMWARE.md). */
+enum { W_NONE, W_PART, W_TONE, W_PATCH, W_SET };          /* where a knob's value is: none, the partials, the tone commons, the patch block,
+                                                           * app.c's own (SET_*) */
+enum { S_NUM, S_NUM1, S_CHASE, S_ONOFF, S_CONTROL, S_STORE, S_LF, S_HF, S_HQ, S_GAIN, S_CURVE, S_KEYMODE, S_NOTE, S_OUTPUT, S_TUNE,
+       S_SIGNED, S_XFER, S_XSTATE };                       /* how a value is shown */
+enum { SET_OUTPUT, SET_VOICES, SET_VCURVE, SET_STORE, SET_CHANNEL, SET_OMNI, SET_CONTROL, SET_LOCAL, SET_TUNE, SET_TRANSPOSE, SET_XFER,
+       SET_XSTATE, SET_CHASE };
+enum { T_ALL, T_UPPER, T_LOWER, T_TARGETS };               /* SEL's edit target (ui.target) */
+enum { CHIP_TARGET, CHIP_PATCH, CHIP_GLOBAL };             /* the header's chip: the target, or what the page edits */
+enum { G_HOME, G_EDIT, G_ENV, G_LFO, G_FX, G_SEQ, G_GLO };
+enum { P_HOME, P_FILTER, P_TONE, P_FENV, P_AENV, P_LFO, P_REVERB, P_CHORUS, P_EQ, P_EQQ, P_CHASE, P_SETUP, P_MIDI, P_TUNE, P_XFER,
+       P_PAGES };
+typedef struct {
+    const char *label;
+    uint8_t where, byte, n, lo, hi, show;                  /* n: the bytes from byte the step moves together (an envelope's Decay) */
+} knob_t;
+typedef struct {
+    const char *title;
+    uint8_t group, chip;
+    knob_t k[4];
+} gpage_t;
+#define K_NONE {"", W_NONE, 0, 0, 0, 0, S_NUM}
+/* The envelopes (partial bytes 22..31 the TVF's, 39..48 the TVA's: T1..T5, L1..L3, the sustain level, the end level) in four knobs:
+ * Attack T1, Decay T2..T4 together (shown: T2), Sustain the sustain level, Release T5. */
+static const gpage_t pages[P_PAGES] = {
+    {"", G_HOME, CHIP_PATCH, {K_NONE, K_NONE, K_NONE, K_NONE}},
+    {"FILTER", G_EDIT, CHIP_TARGET,
+     {{"CUTOFF", W_PART, 13, 1, 0, 100, S_NUM}, {"RESONANCE", W_PART, 14, 1, 0, 30, S_NUM}, {"ENV DEPTH", W_PART, 18, 1, 0, 100, S_NUM},
+      {"KEY FOLLOW", W_PART, 15, 1, 0, 14, S_NUM}}},
+    {"TONE", G_EDIT, CHIP_TARGET,
+     {{"TONE BAL", W_PATCH, 33, 1, 0, 100, S_NUM}, {"PARTIAL BAL", W_TONE, 47, 1, 0, 100, S_NUM},
+      {"KEY MODE", W_PATCH, 18, 1, 0, 8, S_KEYMODE}, {"SPLIT", W_PATCH, 19, 1, 0, 60, S_NOTE}}},
+    {"FILTER ENV", G_ENV, CHIP_TARGET,
+     {{"ATTACK", W_PART, 22, 1, 0, 100, S_NUM}, {"DECAY", W_PART, 23, 3, 0, 100, S_NUM}, {"SUSTAIN", W_PART, 30, 1, 0, 100, S_NUM},
+      {"RELEASE", W_PART, 26, 1, 0, 100, S_NUM}}},
+    {"AMP ENV", G_ENV, CHIP_TARGET,
+     {{"ATTACK", W_PART, 39, 1, 0, 100, S_NUM}, {"DECAY", W_PART, 40, 3, 0, 100, S_NUM}, {"SUSTAIN", W_PART, 47, 1, 0, 100, S_NUM},
+      {"RELEASE", W_PART, 43, 1, 0, 100, S_NUM}}},
+    {"LFO", G_LFO, CHIP_TARGET,                            /* LFO-1 of the tone common (bytes 25..28), P-Mod LFO Depth (22), TVF LFO depth */
+     {{"RATE", W_TONE, 26, 1, 0, 100, S_NUM}, {"DELAY", W_TONE, 27, 1, 0, 100, S_NUM}, {"PITCH DEPTH", W_TONE, 22, 1, 0, 100, S_NUM},
+      {"FILTER DEPTH", W_PART, 33, 1, 0, 100, S_NUM}}},
+    {"REVERB", G_FX, CHIP_PATCH,                           /* the Output Mode Edit page's (0x6F9C): the level is the patch's volume */
+     {{"TYPE", W_PATCH, 30, 1, 0, 31, S_NUM1}, {"LEVEL", W_PATCH, 32, 1, 0, 100, S_NUM}, {"BALANCE", W_PATCH, 31, 1, 0, 100, S_NUM},
+      {"OUT MODE", W_PATCH, 29, 1, 0, 3, S_NUM1}}},
+    {"CHORUS", G_FX, CHIP_TARGET,
+     {{"TYPE", W_TONE, 42, 1, 0, 7, S_NUM1}, {"RATE", W_TONE, 43, 1, 0, 100, S_NUM}, {"DEPTH", W_TONE, 44, 1, 0, 100, S_NUM},
+      {"BALANCE", W_TONE, 45, 1, 0, 100, S_NUM}}},
+    {"EQ", G_FX, CHIP_TARGET,
+     {{"LOW FREQ", W_TONE, 37, 1, 0, 15, S_LF}, {"LOW GAIN", W_TONE, 38, 1, 0, 24, S_GAIN}, {"HIGH FREQ", W_TONE, 39, 1, 0, 21, S_HF},
+      {"HIGH GAIN", W_TONE, 41, 1, 0, 24, S_GAIN}}},
+    {"EQ Q", G_FX, CHIP_TARGET, {{"HIGH Q", W_TONE, 40, 1, 0, 8, S_HQ}, K_NONE, K_NONE, K_NONE}},
+    {"CHASE", G_SEQ, CHIP_PATCH,
+     {{"MODE", W_PATCH, 34, 1, 0, 2, S_CHASE}, {"LEVEL", W_PATCH, 35, 1, 0, 100, S_NUM}, {"TIME", W_PATCH, 36, 1, 0, 100, S_NUM},
+      {"CHASE", W_SET, SET_CHASE, 1, 0, 1, S_ONOFF}}},
+    {"SETUP", G_GLO, CHIP_GLOBAL,
+     {{"OUTPUT", W_SET, SET_OUTPUT, 1, 0, 1, S_OUTPUT}, {"VOICES", W_SET, SET_VOICES, 1, 1, 16, S_NUM},
+      {"VEL CURVE", W_SET, SET_VCURVE, 1, 0, 10, S_CURVE}, {"STORE", W_SET, SET_STORE, 1, 0, 1, S_STORE}}},
+    {"MIDI", G_GLO, CHIP_GLOBAL,
+     {{"CHANNEL", W_SET, SET_CHANNEL, 1, 0, 15, S_NUM1}, {"OMNI", W_SET, SET_OMNI, 1, 0, 1, S_ONOFF},
+      {"CONTROL", W_SET, SET_CONTROL, 1, 0, 2, S_CONTROL}, {"LOCAL", W_SET, SET_LOCAL, 1, 0, 1, S_ONOFF}}},
+    {"TUNE", G_GLO, CHIP_GLOBAL,
+     {{"MASTER TUNE", W_SET, SET_TUNE, 1, 0, 100, S_TUNE}, {"TRANSPOSE", W_SET, SET_TRANSPOSE, 1, 0, 24, S_SIGNED}, K_NONE, K_NONE}},
+    {"TRANSFER", G_GLO, CHIP_GLOBAL,                       /* the Data Transfer menu (d50.h d50_transfer): K1 the item, SAVE as Enter */
+     {{"DATA TRANSFER", W_SET, SET_XFER, 1, 0, 3, S_XFER}, {"SAVE", W_SET, SET_XSTATE, 1, 0, 2, S_XSTATE}, K_NONE, K_NONE}},
+};
+static const uint16_t target_part[4] = {0u, 64u, 192u, 256u};   /* upper 1, upper 2, lower 1, lower 2 in the temporary area */
+static const uint16_t target_tone[2] = {2u * 64u, 5u * 64u};   /* the upper's common, the lower's */
+static uint32_t knob_bytes(const knob_t *k, const uint16_t **at)   /* where the target's bytes of the knob start: the count */
 {
-    if (g->own == LCD_OWN_TONE)
-        return (ui.lower ? 5u : 2u) * 64u;
-    return 6u * 64u;
+    if (k->where == W_PART) {
+        *at = target_part + (ui.target == T_LOWER ? 2 : 0);
+        return ui.target == T_ALL ? 4u : 2u;
+    }
+    *at = target_tone + (ui.target == T_LOWER ? 1 : 0);
+    return ui.target == T_ALL ? 2u : 1u;
 }
-/* A parameter changed on an edit page: the patch block's (#31), the selected tone's (#8), or the MIDI page's settings (#51; kept with SAVE) */
-static void page_edit(uint32_t field, int32_t step)
+/* The knob's value (lo..hi), or -1 where there is none */
+static int32_t knob_value(const knob_t *k)
 {
-    const lcd_page_t *g = &lcd_pages[ui.page];
-    if (field >= g->fields)
+    const uint8_t *p = d50_patch_bytes();
+    const uint16_t *at;
+    uint8_t v[4];
+    int32_t r;
+    switch (k->where) {
+    case W_PART:
+    case W_TONE:
+        if (!p)
+            return -1;
+        (void)knob_bytes(k, &at);
+        r = p[at[0] + k->byte];
+        break;
+    case W_PATCH:
+        if (!p)
+            return -1;
+        r = p[6u * 64u + k->byte];
+        break;
+    case W_SET:
+        switch (k->byte) {
+        case SET_OUTPUT: return set.setup & SETUP_OUT_D50 ? 1 : 0;
+        case SET_VOICES: return (int32_t)setup_voices();
+        case SET_VCURVE: return set.vcurve + VCURVE_MAX;
+        case SET_STORE: return set.setup & SETUP_STORE_SAVE ? 1 : 0;
+        case SET_TUNE: return 50 + ui.tune_off;
+        case SET_TRANSPOSE: return 12 + ui.transpose;
+        case SET_XFER: return ui.xfer_item;
+        case SET_XSTATE: return ui.xfer_on ? (ui.xfer_item == D50_XFER_LOAD || ui.xfer_item == D50_XFER_LOAD_O ? 1 : 2) : 0;
+        case SET_CHASE: return d50_chase_on() ? 1 : 0;
+        default:
+            midi_values(v);
+            return v[k->byte - SET_CHANNEL];
+        }
+    default:
+        return -1;
+    }
+    return r < k->lo ? k->lo : r > k->hi ? k->hi : r;
+}
+static void chase_set(uint32_t on)               /* the D-50's CHASE button (d50.h, issue #18) */
+{
+    uint32_t f = plat_lock();
+    d50_cc(D50_CHASE_CC, on ? 127u : 0u);
+    plat_unlock(f);
+    app_say("CHASE", on ? "ON" : "OFF");
+}
+/* A knob turned on a page: the patch's bytes (DT1s), or the settings (kept with SAVE) */
+static void knob_edit(const knob_t *k, int32_t step)
+{
+    const uint16_t *at;
+    uint32_t n, i, j;
+    uint8_t v[4];
+    switch (k->where) {
+    case W_PART:
+    case W_TONE:
+        n = knob_bytes(k, &at);
+        for (i = 0; i < n; i++)
+            for (j = 0; j < k->n; j++)
+                (void)patch_edit(at[i] + k->byte + j, step, k->lo, k->hi);
         return;
-    if (ui.page == LCD_PAGE_TRANSFER) {          /* K1 chooses the item; another one ends a transfer under way */
+    case W_PATCH:
+        (void)patch_edit(6u * 64u + k->byte, step, k->lo, k->hi);
+        return;
+    case W_SET:
+        break;
+    default:
+        return;
+    }
+    switch (k->byte) {
+    case SET_OUTPUT:                             /* ours: MIXED (0, the default) or D-50 (d50.h d50_output_mixed) */
+        set.setup = (uint8_t)(step > 0 ? set.setup | SETUP_OUT_D50 : set.setup & ~SETUP_OUT_D50);
+        d50_output_mixed(!(set.setup & SETUP_OUT_D50));
+        break;
+    case SET_VOICES: {                           /* the polyphony cap (#8) */
+        uint32_t c = (uint32_t)clamp((int32_t)setup_voices() + step, k->lo, k->hi);
+        set.setup = (uint8_t)((set.setup & ~SETUP_VOICES_MASK) | (16u - c) << SETUP_VOICES_SHIFT);
+        d50_voices(c);
+        break;
+    }
+    case SET_VCURVE:                             /* the keys' velocity curve (#93) */
+        set.vcurve = (int8_t)clamp((int32_t)set.vcurve + step, -VCURVE_MAX, VCURVE_MAX);
+        touch_curve(set.vcurve);
+        break;
+    case SET_STORE:                              /* Store (#22): Auto, or with SAVE */
+        set.setup = (uint8_t)(step > 0 ? set.setup | SETUP_STORE_SAVE : set.setup & ~SETUP_STORE_SAVE);
+        break;
+    case SET_TUNE:                               /* Master Tune (#54), kept with SAVE (#57) */
+        ui.tune_off = (int8_t)clamp((int32_t)ui.tune_off + step, -50, 50);
+        d50_tune((unsigned)(50 + ui.tune_off));
+        set.tune_off = ui.tune_off;
+        break;
+    case SET_TRANSPOSE:                          /* Key Transpose (#54) */
+        ui.transpose = (int8_t)clamp((int32_t)ui.transpose + step, -12, 12);
+        d50_transpose(ui.transpose);
+        set.transpose = ui.transpose;
+        break;
+    case SET_XFER: {                             /* the item; another one ends a transfer under way */
         uint32_t item = (uint32_t)clamp((int32_t)ui.xfer_item + (step > 0 ? 1 : -1), 0, 3);
         if (item != ui.xfer_item) {
             transfer_stop();
             ui.xfer_item = (uint8_t)item;
-            ui.redraw = 1;
         }
-        return;
-    }
-    if (g->own == LCD_OWN_SETUP) {               /* the FM-1 Setup page (#22): K1 Store, Auto or SAVE; K2 the polyphony cap (#8); K3 the
-                                                  * keys' velocity curve (#93) */
-        if (field == 0u) {
-            set.setup = (uint8_t)(step > 0 ? set.setup | SETUP_STORE_SAVE : set.setup & ~SETUP_STORE_SAVE);
-        } else if (field == 2u) {
-            set.vcurve = (int8_t)clamp((int32_t)set.vcurve + step, -VCURVE_MAX, VCURVE_MAX);
-            touch_curve(set.vcurve);
-        } else {
-            uint32_t v = (uint32_t)clamp((int32_t)setup_voices() + step, g->f[1].lo, g->f[1].hi);
-            set.setup = (uint8_t)((set.setup & ~SETUP_VOICES_MASK) | (16u - v) << SETUP_VOICES_SHIFT);
-            d50_voices(v);
-        }
-        set_dirty = 1;
         ui.redraw = 1;
         return;
     }
-    if (g->own == LCD_OWN_FILTER) {              /* the filter macro (d50_lcd.h): K1 Cutoff, K2 Reso, the step to ALL FOUR partials at once */
-        static const uint16_t part[4] = {0u, 64u, 192u, 256u};   /* upper 1, upper 2, lower 1, lower 2 in the temporary area */
-        unsigned k;
-        for (k = 0; k < 4u; k++)                 /* each partial's own byte moves by step, clamped to the D-50's range; a DT1 each (patch_edit) */
-            (void)patch_edit(part[k] + g->f[field].byte, step, g->f[field].lo, g->f[field].hi);
+    case SET_XSTATE:
         return;
-    }
-    if (g->own != LCD_OWN_TONE && g->own) {
-        uint8_t v[4];
+    case SET_CHASE:
+        if ((uint32_t)(step > 0) != d50_chase_on())
+            chase_set(step > 0);
+        ui.redraw = 1;
+        return;
+    default: {                                   /* the MIDI settings (#51, #60, #67) */
         const uint32_t old = set.midi;
         midi_values(v);
-        v[field] = (uint8_t)clamp((int32_t)v[field] + (step > 0 ? 1 : -1), g->f[field].lo, g->f[field].hi);
+        i = k->byte - SET_CHANNEL;
+        v[i] = (uint8_t)clamp((int32_t)v[i] + (step > 0 ? 1 : -1), k->lo, k->hi);
         set.midi = (uint8_t)((v[0] & MIDI_CHANNEL) | (v[1] ? 0u : MIDI_OMNI_OFF) | (uint32_t)v[2] << MIDI_CONTROL_SHIFT |
                              (v[3] ? 0u : MIDI_LOCAL_OFF));
         midi_changed(old);
-        set_dirty = 1;
-        ui.redraw = 1;
-        return;
+        break;
     }
-    (void)patch_edit(page_base(g) + g->f[field].byte, step, g->f[field].lo, g->f[field].hi);
+    }
+    set_dirty = 1;
+    ui.redraw = 1;
+}
+/* A page button: its group's first page, or the next one when the page shown is already the group's (after the last the first) */
+static void page_button(uint32_t group)
+{
+    uint32_t first = 0;
+    while (pages[first].group != group)
+        first++;
+    if (pages[ui.page].group == group && ui.page + 1u < P_PAGES && pages[ui.page + 1u].group == group)
+        ui.page++;
+    else
+        ui.page = (uint8_t)first;
 }
 static void uint_text(uint32_t v, char *b);
 /* The D-50's joystick on the play screen (#43), as its firmware has it (docs/D50-FIRMWARE.md, #58): K1 the stick's X, the balance between
  * the partials of the selected tone (that tone's common byte 47, parameter 0x66), K2 its Y, the balance between the upper and the lower
- * tone (the patch block's byte 33, parameter 0x8A, what the LCD shows as Bal). K4 selects the tone, as the D-50's UPPER and LOWER keys
- * (the upper at start). Edits of the current patch, as the edit pages' are: they last until another program is chosen, and SysEx reads
+ * tone (the patch block's byte 33, parameter 0x8A, what the LCD shows as Bal). SEL's target selects the tone, as the D-50's UPPER and LOWER keys
+ * (LOWER the lower, ALL and UPPER the upper). Edits of the current patch, as the edit pages' are: they last until another program is chosen, and SysEx reads
  * them back. */
 enum { PATCH_COMMON_UPPER = 2u * 64u, PATCH_COMMON_LOWER = 5u * 64u, COMMON_PARTIAL_BALANCE = 47u, PATCH_TONE_BALANCE = 6u * 64u + 33u };
 enum { JOY_X, JOY_Y };
@@ -867,7 +1026,7 @@ static uint32_t joystick_byte(uint32_t axis)
 {
     if (axis == JOY_Y)
         return PATCH_TONE_BALANCE;
-    return (ui.lower ? PATCH_COMMON_LOWER : PATCH_COMMON_UPPER) + COMMON_PARTIAL_BALANCE;
+    return (ui.target == T_LOWER ? PATCH_COMMON_LOWER : PATCH_COMMON_UPPER) + COMMON_PARTIAL_BALANCE;
 }
 static void joystick(uint32_t axis, int32_t step)
 {
@@ -878,7 +1037,7 @@ static void joystick(uint32_t axis, int32_t step)
     if (axis == JOY_Y && (set.lcd & LCD_SHOWN))  /* (the LCD shows the tone balance itself, as Bal; the partial balance it has no place for) */
         return;
     uint_text((uint32_t)v, t);
-    app_say(axis == JOY_Y ? "TONE BAL" : ui.lower ? "L PART BAL" : "U PART BAL", t);
+    app_say(axis == JOY_Y ? "TONE BAL" : ui.target == T_LOWER ? "L PART BAL" : "U PART BAL", t);
 }
 static void joystick_to(uint32_t axis, int32_t v127)      /* a MIDI value of the axis: 0..127 over 0..100 */
 {
@@ -1183,19 +1342,17 @@ static void input(void)
             set.octave++;
             set_dirty = 1;
         } else if (k == B_ARP) {                 /* the D-50's CHASE button: Chase Play on or off (d50.h, issue #18) */
-            uint32_t f = plat_lock(), on = !d50_chase_on();
-            d50_cc(D50_CHASE_CC, on ? 127u : 0u);
-            plat_unlock(f);
-            app_say("CHASE", on ? "ON" : "OFF");
-        } else if (k == B_EDIT && bound) {       /* the edit pages in turn, then the play screen (#31) */
-            ui.page = ui.page == LCD_PAGE_TUNE ? LCD_PAGE_PLAY : (uint8_t)((ui.page + 1u) % LCD_PAGES);
-            ui.cursor = 0;
-        } else if (k == B_SEL && bound) {        /* the TUNE/FUNCTION page, and back to the play screen (#54) */
-            ui.page = ui.page == LCD_PAGE_TUNE ? LCD_PAGE_PLAY : LCD_PAGE_TUNE;
+            chase_set(!d50_chase_on());
+        } else if ((k == B_EDIT || k == B_ENV || k == B_LFO || k == B_FX || k == B_SEQ) && bound) {   /* the patch's pages */
+            page_button(k == B_EDIT ? G_EDIT : k == B_ENV ? G_ENV : k == B_LFO ? G_LFO : k == B_FX ? G_FX : G_SEQ);
+        } else if (k == B_GLO) {                 /* the settings' pages */
+            page_button(G_GLO);
+        } else if (k == B_SEL) {                 /* the edit target: ALL, UPPER, LOWER */
+            ui.target = (uint8_t)((ui.target + 1u) % T_TARGETS);
         } else if (k == B_HOME) {                /* (on its release, or after HOME_LONG_MS held: below) */
             ui.home_ms = plat_ms();
             ui.home_long = 0;
-        } else if (k == B_SAVE && ui.page == LCD_PAGE_TRANSFER) {   /* the D-50's Enter on its Data Transfer menu */
+        } else if (k == B_SAVE && ui.page == P_XFER) {   /* the D-50's Enter on its Data Transfer menu */
             transfer_start();
             ui.save_long = 1;                    /* (this press is the menu's: nothing on its release) */
         } else if (k == B_SAVE) {                /* (on its release, or after SAVE_LONG_MS held: below) */
@@ -1221,17 +1378,15 @@ static void input(void)
         }
         ui.redraw = 1;
     }
-    /* HOME (issues #23, #26): a press steps through the views, this screen's, the D-50's LCD at true size, folded; held HOME_LONG_MS it
-     * steps through the LCD's colours instead */
+    /* HOME: a press shows the preset browser; held HOME_LONG_MS it shows the D-50's LCD there instead (folded, issue #26), or hides it */
     if ((btn & 1u << B_HOME) && !ui.home_long && plat_ms() - ui.home_ms >= HOME_LONG_MS) {
         ui.home_long = 1;
-        set.lcd = (uint8_t)((set.lcd & ~LCD_SCHEME_MASK) | ((lcd_scheme_of() + 1u) % LCD_SCHEMES) << LCD_SCHEME_SHIFT);
+        set.lcd = (uint8_t)(set.lcd & LCD_SHOWN ? set.lcd & ~LCD_SHOWN : set.lcd | LCD_FOLDED);
         set_dirty = 1;
-        app_say("LCD", lcd_scheme_name[lcd_scheme_of()]);
+        ui.page = P_HOME;
+        app_say("LCD", set.lcd & LCD_SHOWN ? "ON" : "OFF");
     } else if (!(btn & 1u << B_HOME) && (ui.btn & 1u << B_HOME) && !ui.home_long) {
-        uint32_t v = set.lcd & LCD_TRUE ? LCD_FOLDED : set.lcd & LCD_FOLDED ? 0u : LCD_TRUE;
-        set.lcd = (uint8_t)((set.lcd & ~LCD_SHOWN) | v);
-        set_dirty = 1;
+        ui.page = P_HOME;
         ui.redraw = 1;
     }
     for (k = 0; k < 2u; k++) {                   /* CC81 the tone balance (Y), CC82 the selected tone's partial balance (X) (#58) */
@@ -1304,43 +1459,18 @@ static void input(void)
         app_say(mono_m ? "MONO" : "MIDI", t);
         ui.redraw = 1;
     }
-    if (ui.page == LCD_PAGE_TUNE) {              /* K1 Master Tune, K2 Key Transpose (#54) */
-        if ((e = plat_enc(EN_K1)) != 0) {
-            ui.tune_off = (int8_t)clamp((int32_t)ui.tune_off + e, -50, 50);
-            d50_tune((unsigned)(50 + ui.tune_off));
-            set.tune_off = ui.tune_off;          /* kept with SAVE (#57): the D-50 writes a panel change into its battery copy (0x3BF0) */
-            set_dirty = 1;
-            ui.redraw = 1;
-        }
-        if ((e = plat_enc(EN_K2)) != 0) {
-            ui.transpose = (int8_t)clamp((int32_t)ui.transpose + e, -12, 12);
-            d50_transpose(ui.transpose);
-            set.transpose = ui.transpose;
-            set_dirty = 1;
-            ui.redraw = 1;
-        }
-    } else if (lcd_pages[ui.page].fields > 4u) { /* more values than knobs (#8's EQ): K1 moves the cursor, K2 changes its value */
-        if ((e = plat_enc(EN_K1)) != 0) {
-            ui.cursor = (uint8_t)clamp((int32_t)ui.cursor + e, 0, (int32_t)lcd_pages[ui.page].fields - 1);
-            ui.redraw = 1;
-        }
-        if ((e = plat_enc(EN_K2)) != 0)
-            page_edit(ui.cursor, e);
-    } else if (ui.page != LCD_PAGE_PLAY) {       /* K1..K4: an edit page's parameters, left to right */
+    if (ui.page != P_HOME) {                     /* K1..K4: the page's knobs */
         static const uint8_t knob[4] = {EN_K1, EN_K2, EN_K3, EN_K4};
         for (k = 0; k < 4u; k++)
             if ((e = plat_enc(knob[k])) != 0)
-                page_edit(k, e);
-    } else {                                     /* the play screen: K1 and K2 the joystick's X and Y (#43, #58), K3 the dot height of the
-                                                  * true-size LCD (was K1), K4 the selected tone (right the lower, left the upper) */
+                knob_edit(&pages[ui.page].k[k], e);
+    } else {                                     /* the preset browser: K1 and K2 the joystick's X and Y (#43, #58), K3 the dot height of
+                                                  * the true-size LCD (was K1) */
         if ((e = plat_enc(EN_K1)) != 0)
             joystick(JOY_X, e);
         if ((e = plat_enc(EN_K2)) != 0)
             joystick(JOY_Y, e);
-        if ((e = plat_enc(EN_K4)) != 0 && (uint32_t)(e > 0) != ui.lower) {
-            ui.lower = (uint8_t)(e > 0);
-            app_say("TONE", ui.lower ? "LOWER" : "UPPER");
-        }
+        (void)plat_enc(EN_K4);                   /* (nothing on the browser: SEL chooses the tone) */
         if ((e = plat_enc(EN_K3)) != 0 && (set.lcd & LCD_TRUE)) {
             set.lcd = (uint8_t)((set.lcd & ~7u) | (uint32_t)clamp((int32_t)lcd_pitch() + (e > 0 ? 1 : -1), LCD_PITCH_MIN, LCD_PITCH_MAX));
             set_dirty = 1;
@@ -1511,11 +1641,184 @@ static void patch_number(char *t, uint32_t p)
     t[j++] = (char)('1' + p % 8u);
     t[j] = 0;
 }
+/* ------------------------------------------------------------------- the pages' screen --- */
+/* A knob's value as the page shows it (t: 12 characters at least) */
+static void knob_text(const knob_t *k, int32_t v, char *t)
+{
+    static const char *const keymode[9] = {"WHOLE", "DUAL", "SPLIT", "SEP", "WHOL-S", "DUAL-S", "SPL-US", "SPL-LS", "SEP-S"};   /* 0x7C80 */
+    static const char *const chase[3] = {"U-L", "U-L-L", "U-L-U"};                           /* (0x7B98) */
+    static const char *const control[3] = {"B.CH", "G.CH", "MDEOFF"};                         /* (0x7CB6) */
+    static const char *const xfer[4] = {"DUMP", "LOAD", "DUMP.O", "LOAD.O"};                 /* d50.h D50_XFER_* */
+    static const char *const xstate[3] = {"START", "WAITING", "SENDING"};
+    static const char notes[] = "C C#D D#E F F#G G#A A#B ";                                 /* 2 each (0x3F35) */
+    /* the EQ's tables, 3 each (0x7B1D): the high Q 0..8, then the frequencies: the low 0..15 (Hz) from the first, the high 0..21 (kHz) from
+     * the ninth */
+    static const char eq_q[] = "0.30.50.71.01.42.03.04.26.0";
+    static const char eq_f[] = "63 74 88 105125150175210250300350420500600700840" "1.01.21.41.72.02.42.83.44.04.85.76.78.09.5";
+    uint32_t n = 0, a;
+    const char *s = 0;
+    t[0] = 0;
+    if (v < 0) {
+        t[0] = '-';
+        t[1] = 0;
+        return;
+    }
+    switch (k->show) {
+    case S_NUM1: uint_text((uint32_t)v + 1u, t); return;
+    case S_CHASE: s = chase[v]; break;
+    case S_ONOFF: s = v ? "ON" : "OFF"; break;
+    case S_CONTROL: s = control[v]; break;
+    case S_STORE: s = v ? "SAVE" : "AUTO"; break;
+    case S_KEYMODE: s = keymode[v]; break;
+    case S_OUTPUT: s = v ? "D-50" : "MIXED"; break;
+    case S_XFER: s = xfer[v]; break;
+    case S_XSTATE: s = xstate[v]; break;
+    case S_LF:
+    case S_HF:
+    case S_HQ:
+        s = k->show == S_HQ ? eq_q + 3 * v : eq_f + 3 * (v + (k->show == S_HF ? 8 : 0));
+        for (n = 0; n < 3u && s[n] != ' '; n++)
+            t[n] = s[n];
+        if (k->show == S_HF)
+            t[n++] = 'K';
+        t[n] = 0;
+        return;
+    case S_NOTE:                                 /* the split point 0..60: C2 .. C7 */
+        a = 36u + (uint32_t)v;
+        t[n++] = notes[2u * (a % 12u)];
+        if (notes[2u * (a % 12u) + 1u] == '#')
+            t[n++] = '#';
+        t[n++] = (char)('0' + a / 12u - 1u);
+        t[n] = 0;
+        return;
+    case S_TUNE: {                               /* 0..100 as 427.5 .. 452.6 Hz (0.251 Hz a step) */
+        const uint32_t hz = 4275u + (uint32_t)v * 251u / 100u;
+        uint_text(hz / 10u, t);
+        n = text_len(t);
+        t[n++] = '.';
+        t[n++] = (char)('0' + hz % 10u);
+        t[n] = 0;
+        return;
+    }
+    case S_GAIN:
+    case S_CURVE:
+    case S_SIGNED: {                             /* (signed about the middle) */
+        const int32_t m = k->show == S_GAIN ? 12 : k->show == S_CURVE ? 5 : 12, d = v - m;
+        t[0] = d < 0 ? '-' : d > 0 ? '+' : 0;
+        t[1] = 0;
+        uint_text((uint32_t)(d < 0 ? -d : d), t + text_len(t));
+        return;
+    }
+    default: uint_text((uint32_t)v, t); return;
+    }
+    while (s[n] && n < 11u) {
+        t[n] = s[n];
+        n++;
+    }
+    t[n] = 0;
+}
+/* The screen's bands for a page: the header (the title, the chip), the knobs' two rows, the footer (the patch, the page) */
+#define PG_HEAD_H 40
+#define PG_ROW_H 84
+#define PG_FOOT_Y (PG_HEAD_H + 2 * PG_ROW_H)
+#define PG_FOOT_H (240 - PG_FOOT_Y)
+/* s in the largest face that fits w (VIEW_NAME, L, M, B), its capitals' top at y + the space's middle (h high) */
+static void big_text(int32_t x, int32_t y, int32_t w, int32_t h, const char *s, uint16_t c)
+{
+    const uint8_t *hg = VIEW_NAME.data + VIEW_NAME.off['H' - VIEW_NAME.first];
+    if (view_width(&VIEW_NAME, s, 0xFFFFu) <= w) {
+        view_text(x, y + (h - (int32_t)hg[3]) / 2 - (int32_t)hg[1], &VIEW_NAME, s, c);
+    } else if ((int32_t)text_w(&FONT_L, s) <= w) {
+        cv_text(x, y + (h - (int32_t)FONT_L.h) / 2, &FONT_L, s, c);
+    } else if ((int32_t)text_w(&FONT_M, s) <= w) {
+        cv_text(x, y + (h - (int32_t)FONT_M.h) / 2, &FONT_M, s, c);
+    } else {
+        cv_text(x, y + (h - (int32_t)FONT_B.h) / 2, &FONT_B, s, c);
+    }
+}
+static void page_draw(void)
+{
+    const gpage_t *g = &pages[ui.page];
+    static const char *const targets[T_TARGETS] = {"ALL", "UPPER", "LOWER"};
+    const char *chip = g->chip == CHIP_TARGET ? targets[ui.target] : g->chip == CHIP_PATCH ? "PATCH" : "GLOBAL";
+    char t[40];
+    uint32_t i, r, first = 0, count = 0;
+    int32_t x, cw;
+    cv_begin(240, PG_HEAD_H, C_BLACK);           /* the header: the title large (or a message), the chip at the right */
+    cw = (int32_t)text_w(&FONT_B, chip) + 14;
+    cv_rect(232 - cw, 8, cw, 24, C_HI);
+    cv_text(232 - cw + 7, 12, &FONT_B, chip, C_BLACK);
+    if (plat_ms() < ui.msg_until) {
+        x = cv_text(8, 12, &FONT_B, ui.msg[0], C_WHITE);
+        cv_text(x + 8, 12, &FONT_B, ui.msg[1], C_HI);
+    } else if ((int32_t)text_w(&FONT_L, g->title) <= 232 - cw - 16) {
+        cv_text(8, (PG_HEAD_H - (int32_t)FONT_L.h) / 2, &FONT_L, g->title, C_WHITE);
+    } else {
+        cv_text(8, (PG_HEAD_H - (int32_t)FONT_M.h) / 2, &FONT_M, g->title, C_WHITE);
+    }
+    cv_rect(0, PG_HEAD_H - 1, 240, 1, C_LINE);
+    cv_blit(0, 0);
+    for (r = 0; r < 2u; r++) {                   /* the knobs: K1 K2 above, K3 K4 below */
+        cv_begin(240, PG_ROW_H, C_BLACK);
+        cv_rect(119, 0, 1, PG_ROW_H, C_LINE);
+        if (r == 0u)
+            cv_rect(0, PG_ROW_H - 1, 240, 1, C_LINE);
+        for (i = 0; i < 2u; i++) {
+            const knob_t *k = &g->k[2u * r + i];
+            const int32_t x0 = (int32_t)i * 120 + 8, v = k->where == W_NONE ? -1 : knob_value(k);
+            cv_text(x0, 4, &FONT_XS, k->label, C_GRAY);
+            knob_text(k, v, t);
+            big_text(x0, 20, 104, 50, t, v < 0 ? C_DIM : C_HI);
+            if (v >= 0 && k->hi > k->lo && k->show != S_XSTATE) {   /* where the value is in its range */
+                cv_rect(x0, 74, 104, 4, C_LINE);
+                cv_rect(x0, 74, 104 * (v - k->lo) / (k->hi - k->lo), 4, C_HI);
+            }
+        }
+        cv_blit(0, PG_HEAD_H + r * PG_ROW_H);
+    }
+    cv_begin(240, PG_FOOT_H, C_BLACK);           /* the footer: the patch's number and name, the page in its group */
+    for (i = 0; i < P_PAGES; i++)
+        if (pages[i].group == g->group) {
+            if (!count)
+                first = i;
+            count++;
+        }
+    uint_text(ui.page - first + 1u, t);
+    text_cat(t, "/");
+    uint_text(count, t + text_len(t));
+    x = 232 - (int32_t)text_w(&FONT_B, t);
+    cv_text(x, (PG_FOOT_H - (int32_t)FONT_B.h) / 2, &FONT_B, t, C_GRAY);
+    patch_number(t, set.program);
+    if (bound) {
+        const char *name = d50_program_name(set.program);
+        uint32_t n = text_len(t);
+        t[n++] = ' ';
+        for (i = 0; name[i] && n < sizeof t - 1u; i++)
+            t[n++] = name[i];
+        while (n && t[n - 1u] == ' ')
+            n--;
+        t[n] = 0;
+        while (n && (int32_t)text_w(&FONT_B, t) > x - 16)   /* (what fits before the page) */
+            t[--n] = 0;
+    }
+    cv_text(8, (PG_FOOT_H - (int32_t)FONT_B.h) / 2, &FONT_B, t, C_WHITE);
+    cv_blit(0, (uint32_t)PG_FOOT_Y);
+}
 static void draw(void)
 {
     char t[32];
     uint32_t now = plat_ms(), p = set.program;
-    const int own_view = bound && !ui.boot_until && !(set.lcd & LCD_SHOWN) && ui.page == LCD_PAGE_PLAY;   /* the FM-1 view */
+    const int own_view = bound && !ui.boot_until && !(set.lcd & LCD_SHOWN);   /* the FM-1 view */
+    static uint8_t paged;                        /* the last screen was a page's: its bands are not the browser's */
+    if (ui.page != P_HOME && !ui.boot_until) {   /* a page (EDIT, ENV, LFO, FX, SEQ, GLO): page_draw */
+        page_draw();
+        paged = 1;
+        return;
+    }
+    if (paged) {                                 /* (the rows between the browser's bands) */
+        paged = 0;
+        lcd_fill(0, 0, 240, 240, C_BLACK);
+    }
     cv_begin(240, 32, C_BLACK);
     if (now < ui.msg_until && !(bound && (set.lcd & LCD_SHOWN))) {   /* (with the LCD, the message is in it) */
         int32_t x = cv_text(10, 6, &FONT_B, ui.msg[0], C_WHITE);
@@ -1547,33 +1850,15 @@ static void draw(void)
         lcd_draw((int32_t)(VIEW_MID_H - lcd_height(pitch)) / 2, pitch);
     } else if (!bound) {
         cv_text(10, 20, &FONT_M, "NO D-50 DATA", C_HI);
-    } else if ((set.lcd & LCD_SHOWN) || ui.page != LCD_PAGE_PLAY) {   /* the D-50's play screen or an edit page (the FM-1 view: folded);
-                                                                       * bank 1 the internal memory, the others cards */
+    } else if (set.lcd & LCD_SHOWN) {            /* the D-50's play screen (HOME held: issues #23, #26); bank 1 the internal memory, the
+                                                  * others cards */
         uint32_t pitch = lcd_pitch();
         const uint8_t *pb = d50_patch_bytes();
         lcd_scheme = lcd_scheme_of();
         if (!pb)
             lcd_clear();
-        else if (ui.page == LCD_PAGE_TUNE)
-            lcd_tune_screen((uint32_t)(50 + ui.tune_off), ui.transpose);
-        else if (ui.page == LCD_PAGE_TRANSFER)
-            lcd_transfer_screen(set.bank ? 'C' : 'I', p, ui.xfer_item, ui.xfer_on ? d50_transfer_state() : D50_XFER_IDLE);
-        else if (ui.page != LCD_PAGE_PLAY) {
-            const lcd_page_t *g = &lcd_pages[ui.page];
-            uint8_t own[4] = {0, 0, 0, 0};
-            if (g->own == LCD_OWN_SETUP) {
-                own[0] = (uint8_t)(set.setup & SETUP_STORE_SAVE ? 1u : 0u);
-                own[1] = (uint8_t)setup_voices();
-                own[2] = (uint8_t)(set.vcurve + VCURVE_MAX);   /* (shown -5 .. +5: LCD_SHOW_CURVE) */
-            } else if (g->own == LCD_OWN_MIDI)
-                midi_values(own);
-            lcd_page_screen(ui.page, set.bank ? 'C' : 'I', p, pb, g->own == LCD_OWN_TONE ? pb + page_base(g) : own,
-                            g->fields > 4u ? ui.cursor : LCD_PAGE_FIELDS);
-            if (g->own == LCD_OWN_TONE)          /* which tone the page edits (ours: K4 on the play screen chooses it) */
-                lcd_put(0, 16, ui.lower ? "Lower" : "Upper", 5);
-        } else {
+        else
             lcd_play_screen(set.bank ? 'C' : 'I', p, pb);
-        }
         if (now < ui.msg_until) {
             if (ui.lcd_msg & LCD_MSG_ERROR)
                 lcd_error_screen(ui.lcd_msg & ~LCD_MSG_ERROR);
@@ -1651,7 +1936,7 @@ void app_frame(void)
     }
     if (ui.xfer_on) {                            /* a transfer the Data Transfer page started: how it went, or the page left */
         uint32_t st = d50_transfer_state();
-        if (ui.page != LCD_PAGE_TRANSFER) {
+        if (ui.page != P_XFER) {
             transfer_stop();
         } else if (st == D50_XFER_DONE || st == D50_XFER_FAIL) {
             transfer_stop();

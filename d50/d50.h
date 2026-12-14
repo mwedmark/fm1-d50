@@ -146,6 +146,10 @@ void d50_panic(void);
 /* Add n frames at D50_RATE to out (interleaved stereo, Q23, saturated). Audio interrupt. */
 void d50_render(int32_t *out, unsigned n);
 unsigned d50_voices_sounding(void);
+/* The FM-1's Output setting (ours, not the D-50's): 1 MIXED (the default), 0 D-50. In MIXED a patch whose output mode is 2, 3 or 4 plays
+ * both tones on both outputs, each side the average of the two (the mode's reverb feed kept); mode 1 and a WHOLE patch are as before.
+ * D-50 keeps the D-50's routing: the Upper on the right, the Lower on the left. */
+void d50_output_mixed(unsigned on);
 unsigned d50_reverb(void);                               /* 1: the reverb has its lines (in the pool), 0: dry */
 unsigned d50_cores(void);                                /* 2: a share of the sounding voices renders on CPU1 (fm1.toml cpu2) */
 unsigned d50_voice_limit(void);                          /* the CPU guard's cap on each tone's voices, 4..16, at most d50_voices' */
