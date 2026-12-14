@@ -4,6 +4,7 @@
  * the platform: gfx.c and announce.c are in scope. FM1-BASE.md. */
 #include "../d50/d50.h"
 #include "d50_view_font.h"            /* the FM-1 view's large faces (#107): tools/gen_view_font.py */
+#include "xchord/xc_app.h"            /* FM1-xchord (REC: the XCHORD mode, xc_d50.c) */
 
 #define SET_MAGIC 0x44353031u            /* "D501": the settings record */
 typedef struct {
@@ -54,6 +55,31 @@ enum { MIDI_CONTROL_BCH, MIDI_CONTROL_GCH, MIDI_CONTROL_MDEOFF };   /* the basic
 #define LCD_PITCH_DEFAULT 1u             /* square dots, as the D-50's */
 static settings_t set;
 static uint8_t set_dirty;
+/* The settings object: the record above, then XCHORD's state (xc_d50.c) when there is one. An older firmware reads the first 20 bytes
+ * (plat_store_load stops at its size), so the D-50's record is unchanged; a record of 20 bytes has no XCHORD state */
+#define XREC_MAGIC 0x31484358u           /* "XCH1" */
+typedef struct {
+    uint32_t magic;                      /* XREC_MAGIC: s and store hold XCHORD's settings and its slots + sequence (packed) */
+    uint16_t s_n, store_n;               /* sizeof (xc_settings_t), XC_STORE_SIZE */
+    xc_settings_t s;
+    uint8_t store[XC_STORE_SIZE];
+} xrec_t;
+static struct {
+    settings_t set;
+    xrec_t x;
+} srec PLAT_POOL;
+typedef char srec_size_check[sizeof srec <= PLAT_STORE_MAX ? 1 : -1];
+static int settings_save(void)               /* SAVE: the record, and XCHORD's state after it when it has one */
+{
+    srec.set = set;
+    return plat_store_save(OBJ_SETTINGS, &srec, srec.x.magic == XREC_MAGIC ? (uint32_t)sizeof srec : (uint32_t)sizeof set);
+}
+static void xrec_load(void)                  /* (settings_load) XCHORD's state, if the object has it */
+{
+    const int n = plat_store_load(OBJ_SETTINGS, &srec, sizeof srec);
+    if (n != (int)sizeof srec || srec.x.magic != XREC_MAGIC || srec.x.s_n != sizeof(xc_settings_t) || srec.x.store_n != XC_STORE_SIZE)
+        srec.x.magic = 0;
+}
 #define VCURVE_MAX 5                     /* touch_curve's range (lib/touch.h): 0 as measured, + makes 127 harder to reach */
 static uint32_t setup_voices(void) { return 16u - ((set.setup & SETUP_VOICES_MASK) >> SETUP_VOICES_SHIFT); }   /* 1..16 */
 static uint32_t midi_control(void)
@@ -132,12 +158,93 @@ static void engine_mode(void)                /* the engine's mode from them and 
 }
 static volatile uint32_t clk_ms, clk_beat_ms, clk_count;   /* MIDI clock (midi_in): the last tick, the beat's first, the ticks in it */
 static volatile uint32_t ext_bpm10;              /* the tempo it gives, BPM x 10 (0: none yet) */
+/* XCHORD (REC: xc_d50.c): on, the keys and buttons are FM1-xchord's; its MIDI real-time bytes and its sequencer's ms go
+ * to it from here, the audio interrupt */
+static volatile uint8_t xc_on;
+static void xc_rt(uint32_t st);
+static void xc_isr(void);
+static int xc_input(uint32_t keys, uint32_t btn);   /* 1: the panel was XCHORD's this pass */
+static void xc_frame(void);
+static void xc_restored(void);
+
+/* One channel message, as MIDI in plays it (the D-50's channel test, Separate, mono, the controls): midi_in's, and XCHORD's notes
+ * (xc_d50.c; the main loop holds plat_lock) */
+static void midi_msg(uint32_t st, uint32_t d1, uint32_t d2)
+{
+    uint32_t part = 0, play = 1, control = 1;
+    if (st < 0xF0u) {                        /* the D-50's channel test (0x4B81, #51, #60): the channel less the basic channel is the part */
+        const uint32_t own = set.sep & SEP_ON, basic = own ? set.sep_lower : set.midi & MIDI_CHANNEL, sc = d50_sep_channel(),
+                       t = st & 0xF0u;
+        if (sc && (st & 0x0Fu) == sc - 1u && t != 0xA0u && t != 0xC0u) {
+            d50_sep(st, d1, d2);             /* SEP, SEP-S: the patch's SepCH plays the Upper (0x5DB7, #62). As on the D-50 the message also
+                                              * goes through the test below: on the basic channel, or with omni on, it plays the Lower too */
+            if (own && set.sep_lower != sc - 1u)   /* (the MIDI 2 page's Separate: the Upper's channel plays the Upper only, unless it
+                                                    * is the Lower's too: then both) */
+                return;
+        }
+        if (set.midi & MIDI_OMNI_OFF) {      /* (omni on: every channel is the basic channel's, part 0) */
+            const uint32_t last = mono_m ? mono_m - 1u : 0u;
+            part = ((st & 0x0Fu) - basic) & 0x0Fu;
+            play = part <= last;             /* notes and the bender: the mono parts, or the basic channel */
+            control = part == (mono_m && midi_control() == MIDI_CONTROL_GCH ? 15u : 0u);   /* the rest: Control's channel in mono */
+        }
+        if (!play && !control)
+            return;
+    }
+    midi_count++;
+    switch (st & 0xF0u) {
+    case 0x90u: if (play) d50_note_ch(part, d1, d2); break;
+    case 0x80u: if (play) d50_note_ch(part, d1, 0); break;
+    case 0xE0u: if (play) d50_bend_ch(part, d1 | d2 << 7); break;
+    case 0xC0u: if (control) program_asked = (int32_t)d1; break;
+    case 0xB0u:
+        if (d1 == 120u || d1 == 123u) {      /* all sound off, all notes off: ours, a panic on any channel it plays (the D-50 ignores 120 and,
+                                              * with omni on, 123) */
+            d50_panic();
+        } else if (d1 >= 122u) {             /* the mode messages: on the basic channel only (0x4D3F), each ending with the notes off */
+            if ((st & 0x0Fu) != (set.midi & MIDI_CHANNEL))
+                break;
+            if ((d1 == 124u || d1 == 125u) && d2 == 0u) {
+                d50_panic();                 /* Omni Off/On, the D-50's (0x4F5A, 0x4F39; #59): value 0, notes off */
+                omni_asked = (int8_t)(d1 - 124u);   /* the main loop sets omni, and the engine's mode with it */
+            } else if (d1 == 126u && d2 <= 16u && midi_control() != MIDI_CONTROL_MDEOFF) {
+                uint32_t m = d2 == 0u || d2 > 8u ? 8u : d2, basic = set.midi & MIDI_CHANNEL;   /* Mono (0x4EDF, 0x4F15) */
+                if (basic + m > 16u)
+                    m = 16u - basic;         /* (no further than channel 16) */
+                mono_m = (uint8_t)m;
+                poly_rx = 0;
+                engine_mode();
+                if (midi_control() == MIDI_CONTROL_GCH && (set.midi & MIDI_OMNI_OFF))
+                    d50_rpn_reset();         /* (0x4F7E: with the global channel the RPN starts again, #66) */
+                mode_said = 1;
+            } else if (d1 == 127u && d2 == 0u && midi_control() != MIDI_CONTROL_MDEOFF) {
+                mono_m = 0;                  /* Poly (0x4EAC) */
+                poly_rx = 1;
+                engine_mode();
+                mode_said = 1;
+            }
+            if (d1 == 122u && (d2 == 0u || d2 == 127u))
+                local_asked = (int8_t)(d2 ? 1 : 0);   /* Local Control (0x5F20, #67): 0 off, 127 on, others ignored; the main loop */
+            break;
+        }
+        else if (!control)
+            break;
+        else if (d1 == D50_BALANCE_CC || d1 == D50_PARTIAL_BALANCE_CC)
+            joy_asked[d1 - D50_BALANCE_CC] = (int8_t)d2;   /* the joystick's two axes, absolute (#58); the main loop does it */
+        else if (d1 == 0u)
+            bank_asked = (int32_t)d2;        /* (not the D-50's: its banks were cards; upstream PicoFaceD5's) */
+        else
+            d50_cc(d1, d2);                  /* the D-50's controls: d50.h d50_cc (issue #4) */
+        break;
+    case 0xD0u: if (control) d50_pressure(d1); break;   /* channel pressure: the D-50's aftertouch */
+    }
+}
 static void midi_in(void)                    /* audio interrupt: the packets that came in */
 {
     uint32_t pkt;
     int port;
     while (plat_midi_in(&pkt, &port)) {
-        uint32_t st = (pkt >> 8) & 0xFFu, d1 = (pkt >> 16) & 0x7Fu, d2 = (pkt >> 24) & 0x7Fu, part = 0, play = 1, control = 1;
+        uint32_t st = (pkt >> 8) & 0xFFu, d1 = (pkt >> 16) & 0x7Fu, d2 = (pkt >> 24) & 0x7Fu;
         sensing_ms = plat_ms();                  /* (any message, the clock too: 0x4AE1) */
         if (st == 0xFEu)
             sensing_on = 1;                      /* Active Sensing: the watch armed (0x4AFC, #68) */
@@ -158,74 +265,11 @@ static void midi_in(void)                    /* audio interrupt: the packets tha
                 clk_beat_ms = now;
             }
         }
+        if (xc_on && (st == 0xF8u || st == 0xFAu || st == 0xFBu || st == 0xFCu))
+            xc_rt(st);                           /* (XCHORD's sequencer: the clock, Start, Continue, Stop) */
         if (st == 0xF8u || st == 0xFEu)
             continue;
-        if (st < 0xF0u) {                        /* the D-50's channel test (0x4B81, #51, #60): the channel less the basic channel is the part */
-            const uint32_t own = set.sep & SEP_ON, basic = own ? set.sep_lower : set.midi & MIDI_CHANNEL, sc = d50_sep_channel(),
-                           t = st & 0xF0u;
-            if (sc && (st & 0x0Fu) == sc - 1u && t != 0xA0u && t != 0xC0u) {
-                d50_sep(st, d1, d2);             /* SEP, SEP-S: the patch's SepCH plays the Upper (0x5DB7, #62). As on the D-50 the message also
-                                                  * goes through the test below: on the basic channel, or with omni on, it plays the Lower too */
-                if (own && set.sep_lower != sc - 1u)   /* (the MIDI 2 page's Separate: the Upper's channel plays the Upper only, unless it
-                                                        * is the Lower's too: then both) */
-                    continue;
-            }
-            if (set.midi & MIDI_OMNI_OFF) {      /* (omni on: every channel is the basic channel's, part 0) */
-                const uint32_t last = mono_m ? mono_m - 1u : 0u;
-                part = ((st & 0x0Fu) - basic) & 0x0Fu;
-                play = part <= last;             /* notes and the bender: the mono parts, or the basic channel */
-                control = part == (mono_m && midi_control() == MIDI_CONTROL_GCH ? 15u : 0u);   /* the rest: Control's channel in mono */
-            }
-            if (!play && !control)
-                continue;
-        }
-        midi_count++;
-        switch (st & 0xF0u) {
-        case 0x90u: if (play) d50_note_ch(part, d1, d2); break;
-        case 0x80u: if (play) d50_note_ch(part, d1, 0); break;
-        case 0xE0u: if (play) d50_bend_ch(part, d1 | d2 << 7); break;
-        case 0xC0u: if (control) program_asked = (int32_t)d1; break;
-        case 0xB0u:
-            if (d1 == 120u || d1 == 123u) {      /* all sound off, all notes off: ours, a panic on any channel it plays (the D-50 ignores 120 and,
-                                                  * with omni on, 123) */
-                d50_panic();
-            } else if (d1 >= 122u) {             /* the mode messages: on the basic channel only (0x4D3F), each ending with the notes off */
-                if ((st & 0x0Fu) != (set.midi & MIDI_CHANNEL))
-                    break;
-                if ((d1 == 124u || d1 == 125u) && d2 == 0u) {
-                    d50_panic();                 /* Omni Off/On, the D-50's (0x4F5A, 0x4F39; #59): value 0, notes off */
-                    omni_asked = (int8_t)(d1 - 124u);   /* the main loop sets omni, and the engine's mode with it */
-                } else if (d1 == 126u && d2 <= 16u && midi_control() != MIDI_CONTROL_MDEOFF) {
-                    uint32_t m = d2 == 0u || d2 > 8u ? 8u : d2, basic = set.midi & MIDI_CHANNEL;   /* Mono (0x4EDF, 0x4F15) */
-                    if (basic + m > 16u)
-                        m = 16u - basic;         /* (no further than channel 16) */
-                    mono_m = (uint8_t)m;
-                    poly_rx = 0;
-                    engine_mode();
-                    if (midi_control() == MIDI_CONTROL_GCH && (set.midi & MIDI_OMNI_OFF))
-                        d50_rpn_reset();         /* (0x4F7E: with the global channel the RPN starts again, #66) */
-                    mode_said = 1;
-                } else if (d1 == 127u && d2 == 0u && midi_control() != MIDI_CONTROL_MDEOFF) {
-                    mono_m = 0;                  /* Poly (0x4EAC) */
-                    poly_rx = 1;
-                    engine_mode();
-                    mode_said = 1;
-                }
-                if (d1 == 122u && (d2 == 0u || d2 == 127u))
-                    local_asked = (int8_t)(d2 ? 1 : 0);   /* Local Control (0x5F20, #67): 0 off, 127 on, others ignored; the main loop */
-                break;
-            }
-            else if (!control)
-                break;
-            else if (d1 == D50_BALANCE_CC || d1 == D50_PARTIAL_BALANCE_CC)
-                joy_asked[d1 - D50_BALANCE_CC] = (int8_t)d2;   /* the joystick's two axes, absolute (#58); the main loop does it */
-            else if (d1 == 0u)
-                bank_asked = (int32_t)d2;        /* (not the D-50's: its banks were cards; upstream PicoFaceD5's) */
-            else
-                d50_cc(d1, d2);                  /* the D-50's controls: d50.h d50_cc (issue #4) */
-            break;
-        case 0xD0u: if (control) d50_pressure(d1); break;   /* channel pressure: the D-50's aftertouch */
-        }
+        midi_msg(st, d1, d2);
     }
 }
 
@@ -235,6 +279,8 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     unsigned m;
     int32_t gain = (int32_t)master_q12;          /* 0..4096 */
     midi_in();
+    if (xc_on)
+        xc_isr();                                /* (XCHORD's sequencer and strum: a block's ms) */
     if (n > APP_BLOCK)
         n = APP_BLOCK;
     /* the last output frame reads up to sample floor(last) + TAPS / 2, which must be the newest one: HISTORY + m - 1 */
@@ -438,12 +484,13 @@ static void tune_apply(void);
 int app_backup_playing(void) { return d50_voices_sounding() != 0u; }
 void app_backup_flush(void)
 {
-    if (set_dirty && plat_store_save(OBJ_SETTINGS, &set, sizeof set) == 0)
+    if (set_dirty && settings_save() == 0)
         set_dirty = 0;
 }
 void app_backup_hold(int on) { (void)on; }       /* (only SAVE saves) */
 void app_backup_restored(void)
 {
+    xc_restored();                               /* (XCHORD off, its state from the restored record next time) */
     settings_load();
     d50_bank(set.bank);
     d50_program(set.program);
@@ -478,6 +525,7 @@ static void settings_load(void)
     d50_device(set.midi & MIDI_CHANNEL);         /* the SysEx device ID: the basic channel's (issue #51) */
     set.sep &= SEP_ON | SEP_UPPER_MASK;
     set.sep_lower &= 15u;
+    xrec_load();
     set.clock &= CLOCK_EXT | CLOCK_CHASE_MASK | CLOCK_DELAY_MASK;
     if ((set.clock & CLOCK_CHASE_MASK) > 5u)
         set.clock &= ~CLOCK_CHASE_MASK;
@@ -1533,10 +1581,12 @@ static void input(void)
 {
     uint32_t keys, btn = plat_buttons(), k;
     int32_t e;
+    int xc;
     tx_check();                                  /* MIDI out's channel, TxCH (#65) */
     touch_poll();                                /* the sensed keys' presses and velocities (lib/touch.h) */
     keys = touch_keys();
-    for (k = 0; k < NKEYS; k++) {                /* key 0 is F3 (MIDI 53) */
+    xc = xc_input(keys, btn);                    /* REC: XCHORD on or off; on, the keys, buttons and knobs are its own */
+    for (k = 0; k < NKEYS && !xc; k++) {         /* key 0 is F3 (MIDI 53) */
         uint32_t bit = 1u << k, n = (uint32_t)(53 + (int32_t)k + 12 * set.octave);
         if ((keys & bit) && !(ui.keys & bit))
             note(n, touch_vel(k));               /* (1..127; the top row's through the LED probe, else 100) */
@@ -1549,7 +1599,7 @@ static void input(void)
         for (k = 0; k < NKEYS; k++)
             if ((keys & 1u << k) && touch_pressure(k) > p)
                 p = touch_pressure(k);
-        if (p != ui.pressure) {
+        if (p != ui.pressure && !xc) {
             if (local_on()) {                    /* (Local off: only sent, #67) */
                 uint32_t f = plat_lock();
                 d50_pressure(p);
@@ -1559,7 +1609,7 @@ static void input(void)
             ui.pressure = (uint8_t)p;
         }
     }
-    for (k = 0; k < NB; k++) {
+    for (k = 0; k < NB && !xc; k++) {
         uint32_t bit = 1u << k;
         if (!(btn & bit) || (ui.btn & bit))
             continue;
@@ -1591,14 +1641,16 @@ static void input(void)
         ui.redraw = 1;
     }
     /* SAVE (#83): a press saves the settings (and bank 1, when SysEx changed it), on its release; held SAVE_LONG_MS it is WRITE instead */
-    if ((btn & 1u << B_SAVE) && !ui.save_long && plat_ms() - ui.save_ms >= SAVE_LONG_MS) {
+    if (xc) {
+        /* (XCHORD's: SAVE, HOME and the knobs) */
+    } else if ((btn & 1u << B_SAVE) && !ui.save_long && plat_ms() - ui.save_ms >= SAVE_LONG_MS) {
         ui.save_long = 1;
         patch_write();
         ui.redraw = 1;
     } else if (!(btn & 1u << B_SAVE) && (ui.btn & 1u << B_SAVE) && !ui.save_long) {
         if (int_dirty())                         /* the internal memory too, when SysEx changed it (#22; then it says SAVED) */
             int_save_start();
-        if (plat_store_save(OBJ_SETTINGS, &set, sizeof set) == 0) {
+        if (settings_save() == 0) {
             set_dirty = 0;
             app_say("SAVED", "");
             ui.lcd_msg = LCD_MSG_COMPLETE;       /* (the LCD says it as the D-50 after WRITE) */
@@ -1608,7 +1660,8 @@ static void input(void)
         ui.redraw = 1;
     }
     /* HOME: a press shows the preset browser; held HOME_LONG_MS it shows the D-50's LCD there instead (folded, issue #26), or hides it */
-    if ((btn & 1u << B_HOME) && !ui.home_long && plat_ms() - ui.home_ms >= HOME_LONG_MS) {
+    if (xc) {
+    } else if ((btn & 1u << B_HOME) && !ui.home_long && plat_ms() - ui.home_ms >= HOME_LONG_MS) {
         ui.home_long = 1;
         set.lcd = (uint8_t)(set.lcd & LCD_SHOWN ? set.lcd & ~LCD_SHOWN : set.lcd | LCD_FOLDED);
         set_dirty = 1;
@@ -1693,11 +1746,11 @@ static void input(void)
     }
     {                                            /* K1..K4: the page's knobs (the preset browser's too: pages[P_HOME]) */
         static const uint8_t knob[4] = {EN_K1, EN_K2, EN_K3, EN_K4};
-        for (k = 0; k < 4u; k++)
+        for (k = 0; k < 4u && !xc; k++)
             if ((e = plat_enc(knob[k])) != 0)
                 knob_edit(k, &pages[ui.page].k[k], e);
     }
-    if ((e = plat_enc(EN_SELECT)) != 0 || (e = plat_enc(EN_PRESET)) != 0) {
+    if (!xc && ((e = plat_enc(EN_SELECT)) != 0 || (e = plat_enc(EN_PRESET)) != 0)) {
         if (local_on()) {
             program_step((int32_t)(set.bank * d50_programs() + set.program) + e);
             tx_check();                          /* the new patch's TxCH first, then its program change on it (0x25B6, #65) */
@@ -1724,6 +1777,8 @@ static void input(void)
         ui.redraw = 1;
     ui.keys = keys;
     ui.btn = btn;
+    if (xc_on)
+        return;                                  /* (XCHORD's lights: xc_d50.c) */
     plat_glow(1);
     plat_leds(btn | (set_dirty || ((set.setup & SETUP_STORE_SAVE) && int_dirty()) ? 1u << B_SAVE : 0u), keys);
 }
@@ -2358,8 +2413,13 @@ void app_frame(void)
         ui.boot_until = 0;
         ui.redraw = 1;
     }
-    if (ui.redraw) {
+    if (xc_on) {
+        ui.redraw = 0;
+        xc_frame();                              /* XCHORD's screen, its sequencer's state, its lights */
+    } else if (ui.redraw) {
         ui.redraw = 0;
         draw();
     }
 }
+
+#include "xc_d50.c"                          /* XCHORD: FM1-xchord in the D-50 (REC) */

@@ -1,0 +1,3 @@
+FM1-xchord 0308f56 (core 0.4.6, app 0.4.4): core/xchord.[ch] and core/xc_app.[ch], copied unchanged but for
+xc_app.c's palette (the D-50 firmware's green scheme, both of xchord's schemes). xc_synth.h here is a stub: the
+preview sound is not built (the D-50 engine plays the notes). The glue is ../xc_d50.c, included by ../app.c.

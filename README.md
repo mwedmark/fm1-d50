@@ -61,6 +61,7 @@ K4 bottom right, each with a bar for where it is in its range), and the patch an
 | OCT − / OCT + | Octave, −2 to +2 |
 | SELECT / PRESET encoders | The patch, through all banks: 1-11 to 6-88 |
 | ARP | The D-50's CHASE button: Chase Play on or off |
+| REC | XCHORD on or off (below) |
 | HOME | The preset browser; held 3 s, the D-50's LCD on or off |
 | K1 to K4 | On the preset browser: K1 the tone balance (Upper / Lower, the joystick's Y), K2 the partial balance of both tones (Partial 1 / 2, the joystick's X), K3 the cutoff and K4 the resonance of all four partials. On a page: its values |
 | SEL | The edit target: ALL (all four partials, both tones), UPPER or LOWER. Pages of the patch or the settings do not use it |
@@ -91,6 +92,37 @@ Kept with SAVE.
 **Output** (GLO, SETUP) is the FM-1's own: **MIXED** (the default) plays both tones on both outputs in output modes 2 to 4, where the
 D-50 puts the Upper on the right and the Lower on the left; **D-50** keeps the D-50's routing. Mode 1 and a WHOLE patch sound the same in both.
 Master Tune goes from 427.5 to 452.6 Hz in 100 steps (440.0 at first), Key Transpose from −12 to +12: the FM-1's keys only, as on a D-50.
+
+## XCHORD
+
+REC turns XCHORD on: [FM1-xchord](https://github.com/xrcstrecords/fm1-xchord)'s chords, scales, HOLD, strum and 16-step sequencer,
+with its own pages on the screen (in this firmware's green) and its own panel. Its notes play the D-50 as MIDI in does, on xchord's
+channel (EDIT and GLO step it): the basic channel plays the patch (omni on: any channel), and with Separate the Upper's and the Lower's
+channels play their tone. They also go out over USB as xchord sends them. REC again turns it off: its notes end, its sequencer stops,
+and the keys play the D-50 again.
+
+| Control in XCHORD | What it does |
+| --- | --- |
+| Keys | xchord's input: SCALE mode a chord a key, WHITE mode the white keys play and the black keys modify, NOTES mode the notes (with the chord they make named); on the SEQUENCER page the white keys are the 16 steps |
+| HOME | PERFORMANCE: K1 to K4 send the CC bank's four CCs; HOME again there, the other bank (A / B) |
+| SEL | EDIT on or off: a key pressed is selected; K1 to K4 its chord, inversion, octave, sus |
+| ENV | CC EDIT, bank A, again bank B: K1 to K4 the CC numbers |
+| FX | SETUP (channel, light, strum, screen), VELOCITY, SOUND (SYNC, BPM, the steps' CC; xchord's preview SOUND does nothing here: the D-50 plays), SEQ SETUP (audition) |
+| SEQ | The SEQUENCER page on or off |
+| PLAY | The sequencer: INT start or stop, EXT arm or disarm (MIDI Start, Continue and Stop then run it) |
+| ARP | SCALE, WHITE, NOTES mode |
+| LFO | HOLD on or off |
+| EDIT / GLO | xchord's MIDI channel down / up |
+| OCT − / OCT + | Every chord an octave down / up |
+| SELECT | The preset slot (1 to 16) |
+| ALGORITHM / PRESET | The root / the scale |
+| SAVE | The state into the current preset slot, then the FM-1's settings (the D-50's with xchord's state after them) |
+| REC | XCHORD off (xchord's own REC, all notes off, is what leaving does) |
+
+The tempo is the CLOCK page's: SOURCE INT runs xchord's sequencer at BPM, EXT on MIDI clock (it waits for Start once PLAY has armed it).
+SYNC and BPM on xchord's SOUND page change the CLOCK page too. xchord keeps its settings, its 16 slots and its sequence by itself while
+it runs, but only SAVE (in XCHORD or out of it) writes them; SAVE lights out of XCHORD when they changed. They follow the D-50's 20 bytes
+in the settings object, which an older firmware reads as before.
 
 ## MIDI
 
@@ -258,7 +290,7 @@ A firmware package built with the data is for your own use only.
 
 ## Licence
 
-The firmware is GPL-3.0. The engine is [PicoFaceD5](https://github.com/Michi71/PicoVintageSynthCollection) by Michi71, GPL-3.0, used with
+The firmware is GPL-3.0. XCHORD is [FM1-xchord](https://github.com/xrcstrecords/fm1-xchord), GPL-3.0-only. The engine is [PicoFaceD5](https://github.com/Michi71/PicoVintageSynthCollection) by Michi71, GPL-3.0, used with
 its author's agreement ([Michi71/PicoVintageSynthCollection#194](https://github.com/Michi71/PicoVintageSynthCollection/issues/194)).
 The platform, [fm1-base](https://github.com/charlesvestal/fm1-base) with felucca-bsp, is MPL-2.0. The fm1-base build links no closed
 library: Bluetooth, which would need JieLi's closed libraries, is off. The D-50's data is Roland's and is never part of the firmware or
@@ -285,6 +317,8 @@ layout and the measurements are in [FM1-BASE.md](FM1-BASE.md).
 - `d50/`: the glue between the firmware and the engine (`d50.h`, `d50.cpp`), the bank's unpacking, the libm and std headers the toolchain
   lacks, and the 32 to 44.1 kHz resampling filter (`tools/make_resampler.js` writes it).
 - `third_party/picofaced5/`: the engine.
+- `fm1base/xchord/`: FM1-xchord's core and app (GPL-3.0-only; `FROM.txt` says from which commit, and what differs), and
+  `fm1base/xc_d50.c`, the XCHORD mode around them.
 - `tools/`: `d50_pack.js` (the data), `d50_host/` (the engine on a PC: renders and tests), `ci/` (the GitHub build).
 - `rescue_tools/`: stock firmware back onto an FM-1 that does not start (`fm1_rescue.py`, with M-VAVE's V15, `FM-1_015.fwsc`).
 
