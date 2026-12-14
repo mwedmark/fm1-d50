@@ -162,7 +162,11 @@ inline int tva_chip_level(int p35, int p36, int p14, bool is_pcm,
 #endif
     const int d50 = (p36 - 50) * D5_TVA_VELO_Q16 / 16;
     const int mag = d50 < 0 ? -d50 : d50;
-    int base = p35 + 31 - (mag + (mag >> 1)) - (is_pcm ? 0 : p14 >> 1);
+    // fm1-d50: the velocity headroom is the velocity term at velocity 100, (4 x 100 x |range - 50|) >> 8 = (25 x |d|) >> 4, so a
+    // strike at 100 is neutral whatever the range. Roland's D-50 VST: range 100 / 75 / 25 / 0 at velocity 100 all play at the
+    // neutral level (the ROM's 1.5 x |d| left them +1.1 / +0.75 / +0.6 / +0.6 dB hot), and the whole velocity curve then lands
+    // within 0.4 dB of the VST's at velocities 1..127.
+    int base = p35 + 31 - ((25 * mag) >> 4) - (is_pcm ? 0 : p14 >> 1);
     if (base < 0) base = 0;
     const int velT = d50 >= 0 ? (4 * d50 * vel127) >> 8
                               : (4 * (-d50) * (128 - vel127)) >> 8;
