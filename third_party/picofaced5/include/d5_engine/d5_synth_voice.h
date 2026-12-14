@@ -248,7 +248,11 @@ public:
         }
         // Pulse width: panel byte to the chip's 0..255, velocity-shifted
         // (Partial.cpp:222-227); at or below 128 the wave is symmetric.
-        float pw255 = spec.pulse_width * 255.0f
+        // fm1-d50: the panel byte lands on a whole register value, T[k] = round(2.55 k) (IC25 0x02EC). Roland's D-50 VST, square
+        // at note 48: panel 10 / 30 / 70 (25.5 / 76.5 / 178.5 unrounded) null h8 / h14 3..5 dB deeper than the unrounded duty did;
+        // the register rounds half up (+0.5 everywhere broke panel 0 / 20 / 40, plain truncation 10 / 30 / 70).
+        // (pulse_width is byte / 100 in float: 0.1f * 255 reads 25.499998, hence the 1e-3 before the cut)
+        float pw255 = static_cast<float>(static_cast<int>(spec.pulse_width * 255.0f + 0.501f))
                       + (vel127 - 64.0f) * spec.pw_velo;
         pw255_ = pw255 < 0.0f ? 0.0f : (pw255 > 255.0f ? 255.0f : pw255);
         res_ = spec.resonance * 30.0f + 1.0f;              // chip range 1..31
