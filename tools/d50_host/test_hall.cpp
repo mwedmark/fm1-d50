@@ -159,7 +159,7 @@ int main(int argc, char **argv)
         check(t > 0.75f * decay / 10.0f && t < 1.3f * decay / 10.0f, "RT60 within -25 % .. +30 % of Decay");
         check(c > -0.3f && c < 0.3f, "the tail decorrelated (|corr| < 0.3)");
         if (decay == 17) {
-            float il[kLen], ir[kLen];
+            static float il[kLen], ir[kLen];
             memcpy(il, bl, sizeof il);
             memcpy(ir, br, sizeof ir);
             wav(dir, "hall_burst.wav", il, ir, 3 * kSr, 1.0f);
@@ -243,6 +243,7 @@ int main(int argc, char **argv)
                 for (int i = 0; i < 96; ++i) { bl[b * 96 + i] = out[2 * i] / 8388608.0f; br[b * 96 + i] = out[2 * i + 1] / 8388608.0f; }
             }
             tail[h] = energy(bl, br, 4 * kSr, 6 * kSr);
+            printf("    %s: held %.1f dB, tail %.1f dB\n", h ? "HALL" : "D-50", 10.0 * log10(energy(bl, br, kSr, 3 * kSr) + 1e-30), 10.0 * log10(tail[h] + 1e-30));
             wav(dir, h ? "pad_hall.wav" : "pad_d50.wav", bl, br, 6 * kSr, 1.0f);
             if (h) {
                 printf("    pad tail 1..3 s after release: L/R correlation %.2f, RT60 of the release %.2f s\n", corr(bl, br, 4 * kSr, 6 * kSr),
