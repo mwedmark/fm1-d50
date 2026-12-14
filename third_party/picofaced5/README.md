@@ -11,6 +11,9 @@ Changed here:
 - `include/d5_engine/d5_effects.h`: `D5_NO_REVERB` puts a pass-through in place of the reverb. `D5_REVERB_INT16` stores its delay lines as Q15 words
   (42 KB instead of 84), `D5_REVERB_EXTERNAL_POOL` takes them as two segments from the caller (`Reverb::attach`), and then the tap line is only as
   long as the farthest tap needs. `D5_REVERB_PROBE` measures the largest value in the lines.
+- `include/d5_engine/d5_effects.h`: `D5_REVERB_ALT` lets the platform put another algorithm in place of the reverb types (fm1-d50's HALL,
+  `d50/hall.h`): `reverb_alt`, `reverb_alt_process`, `reverb_alt_reset`; the delay, gate and reverse types and the send, balance and level
+  are unchanged.
 - `include/d5_engine/d5_patch.h`: `Patch::attach_reverb`.
 
 No ROM data is here. `tools/d5_extract/d5_make_blob.py <romdir> <outdir>` turns your own PCM ROMs into `d5_pcm.bin` and `d5_pcm_table.h`

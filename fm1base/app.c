@@ -69,21 +69,43 @@ typedef struct {
     xc_settings_t s;
     uint8_t store[XC_STORE_SIZE];
 } xrec_t;
-static struct {
+/* Then HALL's settings (ours: the FX pages HALL and HALL 2, d50.h d50_hall), after XCHORD's place. An object without them (an older
+ * firmware's) loads with the D-50's reverb; an older firmware reads up to its own size and leaves them */
+#define HREC_MAGIC 0x314C4148u           /* "HAL1" */
+enum { HALL_ON, HALL_SIZE, HALL_DECAY, HALL_PRE, HALL_TONE, HALL_EARLY, HALL_DIFFUSE, HALL_MOD, HALL_N };   /* d50_hall's bytes */
+typedef struct {
+    uint32_t magic;                      /* HREC_MAGIC */
+    uint8_t v[HALL_N];
+} hrec_t;
+static const uint8_t hall_lo[HALL_N] = {0, 10, 2, 0, 0, 0, 0, 0}, hall_hi[HALL_N] = {1, 50, 100, 100, 100, 100, 100, 100};
+static const uint8_t hall_default[HALL_N] = {0, 30, 17, 8, 50, 50, 90, 15};   /* off; Dragonfly Hall's Medium Clear Hall, about */
+typedef struct {
     settings_t set;
     xrec_t x;
-} srec PLAT_POOL;
+    hrec_t h;
+} srec_t;
+static srec_t srec PLAT_POOL;
 typedef char srec_size_check[sizeof srec <= PLAT_STORE_MAX ? 1 : -1];
-static int settings_save(void)               /* SAVE: the record, and XCHORD's state after it when it has one */
+#define SREC_V1_BYTES ((uint32_t)__builtin_offsetof(srec_t, h))   /* the object before HALL */
+static int settings_save(void)               /* SAVE: the record, XCHORD's state (magic 0 without one) and HALL's */
 {
     srec.set = set;
-    return plat_store_save(OBJ_SETTINGS, &srec, srec.x.magic == XREC_MAGIC ? (uint32_t)sizeof srec : (uint32_t)sizeof set);
+    srec.h.magic = HREC_MAGIC;
+    return plat_store_save(OBJ_SETTINGS, &srec, (uint32_t)sizeof srec);
 }
-static void xrec_load(void)                  /* (settings_load) XCHORD's state, if the object has it */
+static void xrec_load(void)                  /* (settings_load) XCHORD's state, and HALL's, if the object has them */
 {
+    uint32_t i;
     const int n = plat_store_load(OBJ_SETTINGS, &srec, sizeof srec);
-    if (n != (int)sizeof srec || srec.x.magic != XREC_MAGIC || srec.x.s_n != sizeof(xc_settings_t) || srec.x.store_n != XC_STORE_SIZE)
+    if (n < (int)SREC_V1_BYTES || srec.x.magic != XREC_MAGIC || srec.x.s_n != sizeof(xc_settings_t) || srec.x.store_n != XC_STORE_SIZE)
         srec.x.magic = 0;
+    if (n != (int)sizeof srec || srec.h.magic != HREC_MAGIC)
+        memcpy(srec.h.v, hall_default, HALL_N);
+    for (i = 0; i < HALL_N; i++)
+        if (srec.h.v[i] < hall_lo[i] || srec.h.v[i] > hall_hi[i])
+            srec.h.v[i] = hall_default[i];
+    srec.h.magic = HREC_MAGIC;
+    d50_hall(srec.h.v);
 }
 #define VCURVE_MAX 5                     /* touch_curve's range (lib/touch.h): 0 as measured, + makes 127 harder to reach */
 static uint32_t setup_voices(void) { return 16u - ((set.setup & SETUP_VOICES_MASK) >> SETUP_VOICES_SHIFT); }   /* 1..16 */
@@ -913,14 +935,15 @@ enum { W_NONE, W_PART, W_TONE, W_PATCH, W_SET, W_PART4, W_TONE2, W_MUTE };   /* 
                                                                         * target: the preset browser's; W_MUTE: a partial's bit of its tone's Partial Mute) */          /* where a knob's value is: none, the partials, the tone commons, the patch block,
                                                            * app.c's own (SET_*) */
 enum { S_NUM, S_NUM1, S_CHASE, S_ONOFF, S_CONTROL, S_STORE, S_LF, S_HF, S_HQ, S_GAIN, S_CURVE, S_KEYMODE, S_NOTE, S_OUTPUT, S_TUNE,
-       S_SIGNED, S_XFER, S_XSTATE, S_RTYPE, S_CTYPE, S_SRC, S_DIV, S_CTIME };    /* how a value is shown (S_RTYPE, S_CTYPE: the reverb's and the chorus's
+       S_SIGNED, S_XFER, S_XSTATE, S_RTYPE, S_CTYPE, S_SRC, S_DIV, S_CTIME, S_ALGO, S_METRE, S_SEC, S_MS };    /* how a value is shown (S_RTYPE, S_CTYPE: the reverb's and the chorus's
                                                            * type, its name when it fits, and in a popup while the knob turns) */
 enum { SET_OUTPUT, SET_VOICES, SET_VCURVE, SET_STORE, SET_CHANNEL, SET_OMNI, SET_CONTROL, SET_LOCAL, SET_TUNE, SET_TRANSPOSE, SET_XFER,
-       SET_XSTATE, SET_CHASE, SET_SEP, SET_SEP_UPPER, SET_SEP_LOWER, SET_CLK_SRC, SET_BPM, SET_CHASE_SYNC, SET_DELAY_SYNC, SET_PRESSURE };
+       SET_XSTATE, SET_CHASE, SET_SEP, SET_SEP_UPPER, SET_SEP_LOWER, SET_CLK_SRC, SET_BPM, SET_CHASE_SYNC, SET_DELAY_SYNC, SET_PRESSURE,
+       SET_HALL };                                         /* SET_HALL + HALL_*: HALL's bytes (srec.h) */
 enum { T_ALL, T_UPPER, T_LOWER, T_TARGETS };               /* SEL's edit target (ui.target) */
 enum { CHIP_TARGET, CHIP_PATCH, CHIP_GLOBAL };             /* the header's chip: the target, or what the page edits */
 enum { G_HOME, G_EDIT, G_ENV, G_LFO, G_FX, G_SEQ, G_GLO };
-enum { P_HOME, P_FILTER, P_TONE, P_PARTIALS, P_FENV, P_AENV, P_LFO, P_REVERB, P_CHORUS, P_EQ, P_EQQ, P_CHASE, P_SETUP, P_MIDI, P_MIDI2, P_CLOCK, P_TUNE,
+enum { P_HOME, P_FILTER, P_TONE, P_PARTIALS, P_FENV, P_AENV, P_LFO, P_REVERB, P_CHORUS, P_EQ, P_EQQ, P_HALL, P_HALL2, P_CHASE, P_SETUP, P_MIDI, P_MIDI2, P_CLOCK, P_TUNE,
        P_XFER, P_PAGES };
 typedef struct {
     const char *label;
@@ -966,6 +989,12 @@ static const gpage_t pages[P_PAGES] = {
      {{"LOW FREQ", W_TONE, 37, 1, 0, 15, S_LF}, {"LOW GAIN", W_TONE, 38, 1, 0, 24, S_GAIN}, {"HIGH FREQ", W_TONE, 39, 1, 0, 21, S_HF},
       {"HIGH GAIN", W_TONE, 41, 1, 0, 24, S_GAIN}}},
     {"EQ Q", G_FX, CHIP_TARGET, {{"HIGH Q", W_TONE, 40, 1, 0, 8, S_HQ}, K_NONE, K_NONE, K_NONE}},
+    {"HALL", G_FX, CHIP_GLOBAL,                            /* ours (d50/hall.h): HALL in place of the patches' reverb types, kept with SAVE */
+     {{"REVERB", W_SET, SET_HALL + HALL_ON, 1, 0, 1, S_ALGO}, {"SIZE", W_SET, SET_HALL + HALL_SIZE, 1, 10, 50, S_METRE},
+      {"DECAY", W_SET, SET_HALL + HALL_DECAY, 1, 2, 100, S_SEC}, {"PRE-DELAY", W_SET, SET_HALL + HALL_PRE, 1, 0, 100, S_MS}}},
+    {"HALL 2", G_FX, CHIP_GLOBAL,
+     {{"TONE", W_SET, SET_HALL + HALL_TONE, 1, 0, 100, S_NUM}, {"EARLY", W_SET, SET_HALL + HALL_EARLY, 1, 0, 100, S_NUM},
+      {"DIFFUSE", W_SET, SET_HALL + HALL_DIFFUSE, 1, 0, 100, S_NUM}, {"MOD", W_SET, SET_HALL + HALL_MOD, 1, 0, 100, S_NUM}}},
     {"CHASE", G_SEQ, CHIP_PATCH,
      {{"MODE", W_PATCH, 34, 1, 0, 2, S_CHASE}, {"LEVEL", W_PATCH, 35, 1, 0, 100, S_NUM}, {"TIME", W_PATCH, 36, 1, 0, 100, S_CTIME},
       {"CHASE", W_SET, SET_CHASE, 1, 0, 1, S_ONOFF}}},
@@ -1045,6 +1074,8 @@ static int32_t knob_value(const knob_t *k)
         case SET_SEP_LOWER: return set.sep_lower;
         case SET_PRESSURE: return set.flags & FLAG_PRESSURE ? 1 : 0;
         default:
+            if (k->byte >= SET_HALL)
+                return srec.h.v[k->byte - SET_HALL];
             midi_values(v);
             return v[k->byte - SET_CHANNEL];
         }
@@ -1243,7 +1274,13 @@ static void knob_edit(uint32_t slot, const knob_t *k, int32_t step)
             chase_set(step > 0);
         ui.redraw = 1;
         return;
-    default: {                                   /* the MIDI settings (#51, #60, #67) */
+    default: {
+        if (k->byte >= SET_HALL) {               /* HALL: the engine takes the bytes in its next block (d50_hall) */
+            i = k->byte - SET_HALL;
+            srec.h.v[i] = (uint8_t)clamp((int32_t)srec.h.v[i] + step, k->lo, k->hi);
+            d50_hall(srec.h.v);
+            break;
+        }                                   /* the MIDI settings (#51, #60, #67) */
         const uint32_t old = set.midi;
         midi_values(v);
         i = k->byte - SET_CHANNEL;
@@ -1998,6 +2035,20 @@ static void knob_text(const knob_t *k, int32_t v, char *t)
     case S_STORE: s = v ? "SAVE" : "AUTO"; break;
     case S_KEYMODE: s = keymode[v]; break;
     case S_OUTPUT: s = v ? "D-50" : "MIXED"; break;
+    case S_ALGO: s = v ? "HALL" : "D-50"; break;
+    case S_METRE:
+    case S_MS:
+        uint_text((uint32_t)v, t);
+        text_cat(t, k->show == S_METRE ? "m" : "ms");
+        return;
+    case S_SEC:                                  /* tenths of a second */
+        uint_text((uint32_t)v / 10u, t);
+        n = text_len(t);
+        t[n++] = '.';
+        t[n++] = (char)('0' + (uint32_t)v % 10u);
+        t[n++] = 's';
+        t[n] = 0;
+        return;
     case S_SRC: s = v ? "EXT" : "INT"; break;
     case S_DIV: s = div_names[v > 5 ? 0 : v]; break;
     case S_CTIME:                                /* (Chase sync on: the division in place of the patch's Time) */
