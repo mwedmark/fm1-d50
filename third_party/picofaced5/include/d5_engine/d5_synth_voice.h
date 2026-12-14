@@ -247,6 +247,9 @@ public:
             const float up = res_ > 27.0f ? (res_ - 27.0f) * 0.25f : 0.0f;
             res_amp_ *= 0.63f + 0.37f * (up > 1.0f ? 1.0f : up);
         }
+#ifdef D5_DBG_RES_AMP_MUL
+        res_amp_ *= D5_DBG_RES_AMP_MUL;
+#endif
         static constexpr float kDecayFactors[8] = {31, 16, 12, 8, 5, 3, 2, 1};
         res_decay_f_ = kDecayFactors[static_cast<int>(res_) >> 2 > 7
                                          ? 7 : static_cast<int>(res_) >> 2];
@@ -360,8 +363,10 @@ public:
 // 30, note 24, cutoff 60..92: the resonance peak runs 15.7 units an octave on both sides, the engine's 76 cents (1 unit) high
 // with the plugin's +1 base. Offsets 0 / -0.5 / -0.75 / -1 / -1.25 / -1.5 tried on the resonant suite cases (r20, r30):
 // sum 320 / 298 / 284 / 270 / 264 / 269; the whole unit kept.
+// fm1-d50: 1.2 units under, not 1. A damped sine fitted to the VST's resonance on the low shelf (square, note 48, resonance 30,
+// chip 155..203) runs at 0.946-0.948 of the edge's half-period on every cutoff, 2^(-1.25/16).
 #ifndef D5_RES_CV_OFFSET
-#define D5_RES_CV_OFFSET -1.0f
+#define D5_RES_CV_OFFSET -1.2f
 #endif
                     const float ef = edge_frac_ * fast_exp2(-D5_RES_CV_OFFSET * (1.0f / 16.0f));
                     inv_res_ = 1.0f / (ef > rmin ? ef : rmin);
@@ -380,9 +385,14 @@ public:
                 res_half_ = -1;          // re-seed exactly on the next sample
                 // fade the resonance in over cutoff 128..144 (quarter sine)
                 res_amp_eff_ = res_amp_;
-                if (cv < 144.0f) {
-                    res_amp_eff_ *= fast_sin((cv - 128.0f) * (1.0f / 64.0f));
-                }
+                // fm1-d50: the fade is a straight ramp over cutoff 128..144, not munt's quarter sine. Roland's D-50 VST, square,
+                // resonance 30, note 48 and saw note 72: its resonance (fitted against this engine's own, base and resonance apart)
+                // stands at 0.14 / 0.38 / 0.62 / 0.83 (note 48) and 0.18 / 0.48 / 0.76 / 1.0 (note 72) of full at chip 131 / 135 /
+                // 139 / 143, where the quarter sine gave 0.29 / 0.63 / 0.88 / 0.99.
+#ifndef D5_RES_FADE_SPAN
+#define D5_RES_FADE_SPAN 16.0f
+#endif
+                if (cv < 128.0f + D5_RES_FADE_SPAN) res_amp_eff_ *= (cv - 128.0f) * (1.0f / D5_RES_FADE_SPAN);
             }
         } else if (cv < 128.0f) {
             atten_ = cv < kCutoffFloor ? 0.0f : fast_exp2(-0.125f * (128.0f - cv));
