@@ -489,6 +489,22 @@ private:
 // below fb 0.625 (DC loop gain fb/(1 - 0.375)); the wet column holds the
 // steady-state level of the wet part near -3 dB re the send at balance 1,
 // the delays' right side included.
+// fm1-d50: the reverse gates' convolution (Reverb::process): K scales the convolved send energy against the hall's output
+// energy, FLOOR adds that much of a model of the hall's energy (the send's, decaying LAM per 4 ms bin, about a 2 s tail) to
+// the measured one so the first bins, before the hall answers, are not lifted; GMAX bounds the gain. Fitted on Roland's
+// D-50 VST, a 150 ms burst into 26 / 27 (suite reverb, ir 18.97 / 23.75 -> 1.88 / 2.69).
+#ifndef D5_REV_CONV_GMAX
+#define D5_REV_CONV_GMAX 8.0f
+#endif
+#ifndef D5_REV_CONV_LAM
+#define D5_REV_CONV_LAM 0.9727f
+#endif
+#ifndef D5_REV_CONV_FLOOR
+#define D5_REV_CONV_FLOOR 0.01f
+#endif
+#ifndef D5_REV_CONV_K
+#define D5_REV_CONV_K 0.085f
+#endif
 struct ReverbType {
     int mode;               // 0 room, 1 hall, 2 plate, 3 tapped delay
     int time;               // Boss feedback index 0..7 (modes 0..2)
@@ -556,7 +572,7 @@ inline D5_REVERB_TABLE_CONST ReverbType kReverbTypes[32] = {
     {3, 0, 1.00f, 137.2f, 274.6f, 0.42f, 0.0f, 0.0f, 0.0000f, 0.89f, 1.0f, true}, // 24 Cross Delay (VST: R 274.6, L 411.8 x0.89, R 686 x0.42)
     {1, 6, 2.090f, 0.00f, 0.00f, 0.0f, 260.0f, 0.0f, 0.6381f, 1.0f, 1.0f, false, 0.0f, 0.74f, 37.0f, 1.00f, false, 0.0f, 0.0f, 27.0f, 0.999f}, // 25 Gate Reverb (VST: flat to 300 ms, then 27 dB / 100 ms)
     {1, 6, 2.03f, 0, 0, 0.0f, 0.0f, 320.0f, 0.0000f, 1.0f, 1.0f, false, 0.0f, 1.0f, 22.0f, 1.0f, false, 0.0f, 0.0f, 17.0f}, // 26 Reverse Gate (VST: -38 dB to 0 over 320 ms, then 17 dB / 100 ms)
-    {1, 6, 2.46f, 0, 0, 0.0f, 0.0f, 400.0f, 0.0000f, 1.0f, 1.0f, false, 0.0f, 1.0f, 22.0f, 1.0f, false, 0.0f, 0.0f, 17.0f}, // 27 Reverse Gate (VST: -38 dB to 0 over 400 ms, then 17 dB / 100 ms)
+    {1, 6, 2.46f, 0, 0, 0.0f, 0.0f, 440.0f, 0.0000f, 1.0f, 1.0f, false, 0.0f, 1.0f, 22.0f, 1.0f, false, 0.0f, 0.0f, 17.0f}, // 27 Reverse Gate (VST: -38 dB to 0 over 400 ms, then 17 dB / 100 ms; as a convolution kernel 440 ms fits best)
     // 28-30 Slap Back (fm1-d50, VST: no single echo but a diffuse cluster that starts 170 / 160 / 150 ms after the note, peaks 50 /
     // 20 / 50 ms later and falls 20 / 11 / 4 dB per 100 ms, L/R correlation 0.00, its energy within 2 dB of the dry's; one or two
     // reflections 6..28 ms first, 6..15 dB under the cluster's peak)
@@ -758,6 +774,16 @@ public:
         rise_k_ = reverse_ > 0 ? std::pow(10.0f, 1.9f / static_cast<float>(reverse_)) : 1.0f;
         peak_ = 0.0f;
         rev_g_ = 0.0f;
+        // fm1-d50: the reverse gates' convolution (process): 4 ms bins, the window's rising weights and the fall per bin
+        rv_bin_ = static_cast<int>(0.004f * sr + 0.5f);
+        rv_nb_ = reverse_ > 0 ? static_cast<int>(t.reverse_ms / 4.0f + 0.5f) : 0;
+        if (rv_nb_ > kRvBins - 1) rv_nb_ = kRvBins - 1;
+        for (int k = 0; k < rv_nb_; ++k) rv_w_[k] = std::pow(10.0f, -3.8f * (1.0f - static_cast<float>(k) / rv_nb_));
+        rv_fall_ = std::pow(10.0f, -t.fade_db / 10.0f * 0.04f);
+        for (int k = 0; k < kRvBins; ++k) rv_ring_[k] = 0.0f;
+        rv_i_ = rv_n_ = 0;
+        rv_ex_ = rv_eh_ = rv_f_ = rv_h_ = rv_hm_ = rv_gt_ = 0.0f;
+        rv_gs_ = 1.0f / (0.004f * sr);
 #ifdef D5_REVERB_ALT
         alt_ok_ = t.mode < 3 && gate_ == 0 && reverse_ == 0;
 #endif
@@ -1122,10 +1148,38 @@ public:
         } else if (reverse_ > 0) {
             if (fade_k_ > 0.0f) {
                 // fm1-d50: the VST's reverse gate rises from -38 dB to unity evenly in dB over the window, then falls at fade_db
+#ifndef D5_NO_REV_CONV
+                // fm1-d50: Roland's D-50 VST plays its reverse gates as an impulse response the send is convolved with (rising
+                // -38 dB to unity over the window, then falling at fade_db): a 150 ms burst into 26 / 27 peaks 340-420 ms and falls
+                // after window + burst, and a held note keeps a steady wet. Here the wet's energy is steered to that convolution,
+                // done on the send's energy in 4 ms bins: the gain is the square root of the convolved send energy over the
+                // hall's own (smoothed) output energy. A burst once peaked 100 ms early and 12 dB low with the gain timed from
+                // the note.
+                rv_ex_ += x * x;
+                rv_eh_ += wl * wl + wr * wr;
+                if (++rv_n_ >= rv_bin_) {
+                    rv_n_ = 0;
+                    rv_i_ = (rv_i_ + 1) & (kRvBins - 1);
+                    rv_ring_[rv_i_] = rv_ex_;
+                    float c = 0.0f;
+                    for (int k = 0; k < rv_nb_; ++k) c += rv_w_[k] * rv_ring_[(rv_i_ - k) & (kRvBins - 1)];
+                    rv_f_ = rv_f_ * rv_fall_ + rv_ring_[(rv_i_ - rv_nb_) & (kRvBins - 1)];
+                    c += rv_f_;
+                    rv_h_ += 0.25f * (rv_eh_ - rv_h_);
+                    rv_hm_ = rv_hm_ * D5_REV_CONV_LAM + rv_ex_;
+                    c *= D5_REV_CONV_K;
+                    const float gt = std::sqrt(c / (rv_h_ + D5_REV_CONV_FLOOR * rv_hm_ + c * (1.0f / (D5_REV_CONV_GMAX * D5_REV_CONV_GMAX)) + 1e-12f));
+                    rv_gt_ = gt;
+                    rv_ex_ = rv_eh_ = 0.0f;
+                }
+                rev_g_ += rv_gs_ * (rv_gt_ - rev_g_);
+                g = rev_g_;
+#else
                 if (age_ == 0) rev_g_ = 0.0126f;
                 else if (age_ < reverse_) rev_g_ *= rise_k_;
                 else rev_g_ = rev_g_ < 1e-5f ? 0.0f : rev_g_ * fade_k_;
                 g = rev_g_;
+#endif
             } else {
                 const int fade = static_cast<int>(sr_ * 0.005f);
                 g = age_ < reverse_ ? static_cast<float>(age_) / reverse_
@@ -1198,6 +1252,11 @@ private:
     static constexpr float kFollowDecay = 0.98964f;    // exp(-1/(0.003*32000))
     static constexpr float kPeakDecay = 0.99997f;      // exp(-1/(1.0*32000))
     float peak_ = 0.0f, fade_k_ = 0.0f, rise_k_ = 1.0f, rev_g_ = 0.0f;
+    static constexpr int kRvBins = 128;   // fm1-d50: the reverse gates' send energy, 4 ms bins (512 ms)
+    float rv_ring_[kRvBins] = {};
+    float rv_w_[kRvBins] = {};
+    int rv_bin_ = 128, rv_nb_ = 0, rv_i_ = 0, rv_n_ = 0;
+    float rv_hm_ = 0.0f, rv_ex_ = 0.0f, rv_eh_ = 0.0f, rv_f_ = 0.0f, rv_h_ = 0.0f, rv_gt_ = 0.0f, rv_gs_ = 0.01f, rv_fall_ = 0.0f;
     float follow_ = 0.0f;
     int hold_ = 0;
     float gain_ = 0.0f;
