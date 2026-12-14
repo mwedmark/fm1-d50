@@ -236,7 +236,9 @@ inline void build_tvf_env(const EnvBytes& b, int D, int key, Env5Spec& out) {
 inline void build_tva_env(const EnvBytes& b, int key, int vel127,
                           float level, Env5Spec& out) {
     const int kf = env_kf_shift(key, b.time_kf, 4);
-    const int voff = (vel127 - 64) >> (6 - (b.vel_kf > 4 ? 4 : b.vel_kf));
+    // fm1-d50: zero-gated like the key's shift: with velocity keyfollow 0 the VST's attack is the same at velocity 20, 40, 63 and
+    // 127 (0.127 s, T1 50), where the arithmetic shift of a soft velocity still took one rate step (0.140 s under 64).
+    const int voff = b.vel_kf == 0 ? 0 : (vel127 - 64) >> (6 - (b.vel_kf > 4 ? 4 : b.vel_kf));
     out.log_segments = true;
     out.zero = level * fast_exp2(-6.25f);
     for (int k = 0; k < 3; ++k)
@@ -260,7 +262,12 @@ inline void build_tva_env(const EnvBytes& b, int key, int vel127,
     if (b.l[0] == 0) {
         out.t[0] = 0.0f;
     } else {
-        const int idx = env_clamp_idx(b.t[0] + env_law(b.l[0]) / 2 - voff - kf);
+        // fm1-d50: time keyfollow 4 leaves the attack off the key: Roland's D-50 VST, TVA T1 50, keyfollow 4, at notes 36 / 48 / 60
+        // / 72 / 84 and velocities 40 / 100 / 127 (velocity keyfollow 0): the attack takes 0.65 of keyfollow 0's time every time,
+        // five rate steps, where key >> 0 gave the decays' 24 steps either way (0.53 s at note 36, 17 ms at 84). Keyfollow 0..3 and
+        // the velocity term (keyfollow 2, 4) agree as they were; the decays at 4 follow the key.
+        const int kfa = b.time_kf >= 4 ? 5 : kf;
+        const int idx = env_clamp_idx(b.t[0] + env_law(b.l[0]) / 2 - voff - kfa);
         out.t[0] = env_ramp_seconds(160 + b.l[0], idx) * 0.53f;
     }
     out.r[0] = 0.0f;
