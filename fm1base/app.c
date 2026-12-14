@@ -131,8 +131,8 @@ static PLAT_RAM_CODE uint32_t resample(int32_t *lr, uint32_t n, uint32_t at, int
             sl += xl[k] * c[k];
             sr += xr[k] * c[k];
         }
-        /* Q23, then MASTER (Q12) times APP_USB_BOOST without leaving 32 bits: Q17 times Q12 * 3. Up to 3 * 2^23: the USB tap clamps it
-         * to 16 bits, the speaker's MASTER (APP_GAIN, a third) brings it back under 2^23 */
+        /* Q23, then MASTER (Q12) times APP_USB_BOOST without leaving 32 bits: Q17 times Q12 * APP_USB_BOOST. Up to APP_USB_BOOST * 2^23: the USB tap clamps it
+         * to 16 bits, the speaker's MASTER (APP_GAIN, divided by the boost) brings it back under 2^23 */
         lr[2 * j] = ((sat24(sl >> 6) >> 6) * (gain * (int32_t)APP_USB_BOOST)) >> 6;
         lr[2 * j + 1] = ((sat24(sr >> 6) >> 6) * (gain * (int32_t)APP_USB_BOOST)) >> 6;
     }
