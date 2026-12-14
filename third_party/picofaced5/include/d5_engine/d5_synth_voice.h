@@ -36,6 +36,18 @@
 #include "d5_engine/d5_mod.h"
 #include "d5_engine/d5_mod.h"
 
+// fm1-d50: the chip's partial output is an integer, truncated toward zero (munt's unlog: a 13-bit value shifted right). Roland's
+// D-50 VST plays a saw at cutoff 0 (chip 55, -55 dB) as a three-level wave, 0 and +-1 step, and resonance, which takes half its
+// value off the TVA level, pushes it under the step: cutoff 0 at resonance 20 is a train of single steps, at 30 silence. The
+// step in partial output units (fitted on the suite's cutoff 0..20 cases: 5e-5 .. 1.4e-4 tried, 6e-5 best) applies below chip
+// D5_PARTIAL_QUANT_CV only, where the partial is quiet enough for it to show; above it it is under the output's own LSB.
+#ifndef D5_PARTIAL_QUANT
+#define D5_PARTIAL_QUANT 6e-5f
+#endif
+#ifndef D5_PARTIAL_QUANT_CV
+#define D5_PARTIAL_QUANT_CV 96.0f
+#endif
+
 namespace d5 {
 
 enum class Waveform : uint8_t { kSquare = 0, kSawtooth = 1 };
@@ -334,6 +346,9 @@ public:
         inv_edge_ = 2.0f;
         atten_ = 1.0f;
         res_on_ = false;
+#ifndef D5_NO_PARTIAL_QUANT
+        quant_ = false;
+#endif
         if (cv > 128.0f) {
             edge_frac_ = 0.5f * fast_exp2(-(cv - 128.0f) * (1.0f / 16.0f));
             // fm1-d50: the edge is never shorter than 2.5 output samples. Roland's D-50 VST rolls a cutoff-100 saw or square off at
@@ -396,6 +411,9 @@ public:
             }
         } else if (cv < 128.0f) {
             atten_ = cv < kCutoffFloor ? 0.0f : fast_exp2(-0.125f * (128.0f - cv));
+#ifndef D5_NO_PARTIAL_QUANT
+            quant_ = cv < D5_PARTIAL_QUANT_CV;
+#endif
         }
         // Pulse width follows the chip's own law (LA32FloatWaveGenerator
         // LA32Partial pair): the ROM maps the panel byte through the plain
@@ -586,6 +604,9 @@ public:
             dc_last = dc_k * scale;
             dcs[k] = dc_last;
             out[k] = o * scale;
+#ifndef D5_NO_PARTIAL_QUANT
+            if (quant_) out[k] = static_cast<float>(static_cast<int>(out[k] * (1.0f / D5_PARTIAL_QUANT))) * D5_PARTIAL_QUANT;
+#endif
         }
         phase_ = phase;
         res_half_ = res_half; res_sin_ = res_sin; res_cos_ = res_cos;
@@ -651,6 +672,7 @@ private:
     float pw_gain_ = 1.0f;         // narrow-pulse level compensation (VST)
     float dc_out_ = 0.0f;          // dc_shape_ with all output scaling on
     float atten_ = 1.0f;           // sub-middle broadband attenuation
+    bool quant_ = false;           // fm1-d50: the chip's integer output step applies (see run)
     bool res_on_ = false;
     int res_half_ = -1;            // which half of the pulse the run is in
     float res_sin_ = 0.0f;         // damped sine and its quadrature partner,
