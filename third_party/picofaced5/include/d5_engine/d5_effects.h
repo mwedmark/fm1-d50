@@ -491,6 +491,8 @@ struct ReverbType {
     float er_l_ms = 0.0f;
     float er_r_ms = 0.0f;
     float fade_db = 0.0f;   // fm1-d50: gates and reverse gates, the wet's fall in dB per 100 ms once the gate closes (VST); 0: the 5 ms cut
+    float size = 1.0f;      // fm1-d50: modes 0..2, the allpasses, the three tail loops and their output taps scaled to this share
+                            // of the Boss geometry (the small rooms: the VST's energy peaks 20-40 ms, the full allpasses put it at 60)
 };
 
 inline constexpr ReverbType kReverbTypes[32] = {
@@ -498,9 +500,9 @@ inline constexpr ReverbType kReverbTypes[32] = {
     {1, 6, 1.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4637f, 1.00f, 1.00f, false, 0.00f, 1.00f, 7.00f, 0.74f, false, 0.00f, 0.00f, 0.00f}, //  2 Medium Hall  (VST late tail 2.9 s)
     {1, 5, 0.91f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4730f, 1.00f, 1.00f, false, 0.00f, 1.00f, 7.00f, 0.87f, false, 0.00f, 0.00f, 0.00f}, //  3 Large Hall   (VST late tail 3.2 s)
     {1, 5, 0.95f, 0, 0, 0.0f, 0.0f, 0.0f, 0.5620f, 1.0f, 1.0f, false, 0.0f, 1.0f, 12.0f, 0.69f}, //  4 Chapel       (VST late tail 6.4 s)
-    {0, 0, 0.40f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.0929f, 1.00f, 1.00f, false, 0.00f, 1.00f, 3.00f, 4.00f, false, 0.00f, 0.00f, 0.00f}, //  5 Box
-    {2, 2, 0.38f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4043f, 1.00f, 1.00f, false, 0.00f, 1.00f, 7.00f, 4.00f, false, 0.00f, 0.00f, 0.00f}, //  6 Small Metal Room (plate ring)
-    {0, 1, 0.34f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.3513f, 1.00f, 1.00f, false, 0.00f, 1.00f, 12.00f, 4.00f, false, 0.00f, 0.00f, 0.00f}, //  7 Small Room   (T60 0.9)
+    {0, 0, 0.72f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.2716f, 1.00f, 1.00f, false, 0.00f, 1.00f, 11.00f, 2.05f, false, 0.00f, 0.00f, 0.00f, 0.57f}, //  5 Box (geometry x0.575: VST energy peaks 20-40 ms)
+    {2, 2, 0.58f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.5722f, 1.00f, 1.00f, false, 0.00f, 1.00f, 3.00f, 2.56f, false, 0.00f, 0.00f, 0.00f, 0.56f}, //  6 Small Metal Room (plate ring, geometry x0.56)
+    {0, 1, 0.34f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4321f, 1.00f, 1.00f, false, 0.00f, 1.00f, 16.00f, 4.00f, false, 0.00f, 0.00f, 0.00f, 0.66f}, //  7 Small Room   (T60 0.9, geometry x0.66)
     {0, 3, 0.86f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.3021f, 1.00f, 1.00f, false, 0.00f, 1.00f, 14.00f, 1.54f, false, 0.00f, 0.00f, 0.00f}, //  8 Medium Room  (VST: under the 55 dB/s source; 1.0 s)
     {1, 2, 0.77f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4019f, 1.00f, 1.00f, false, 0.00f, 1.00f, 7.00f, 1.35f, false, 0.00f, 0.00f, 0.00f}, //  9 Medium Large Room (VST late tail 2.0 s)
     {0, 3, 1.25f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4617f, 1.00f, 1.00f, false, 0.00f, 1.00f, 7.00f, 0.20f, false, 0.00f, 0.00f, 0.00f}, // 10 Large Room (VST late tail 2.1 s; L/R correlation 0.00 with settled parameters)
@@ -735,9 +737,10 @@ public:
             damp_ = damp >= 0.0f ? damp : t.damp;
             const float lpf = (spec.type == 16 ? 0x80 : m.lpf_amp) / 256.0f;
             const float scale = sr / 32000.0f;  // geometry is 32 kHz native
+            const float sz = t.size > 0.0f && t.size < 1.0f ? t.size : 1.0f;
             for (int a = 0; a < 3; ++a) {
-                ap_[a].bind(slot(1950 * a, 1950),
-                            static_cast<int>(m.all_sizes[a] * scale));
+                const int n = static_cast<int>(m.all_sizes[a] * scale * sz);
+                ap_[a].bind(slot(1950 * a, 1950), n < 1 ? 1 : n);
             }
             entr_.bind(slot(5850, 1050), static_cast<int>(m.comb_sizes[0] * scale),
                        m.filter[0] / 256.0f, lpf);
@@ -746,7 +749,7 @@ public:
                 : m.feedback[t.time < 0 ? 0 : (t.time > 7 ? 7 : t.time)] / 256.0f;
             for (int c = 0; c < 3; ++c) {
                 comb_[c].bind(slot(6900 + 4600 * c, 4600),
-                              static_cast<int>(m.comb_sizes[1 + c] * scale),
+                              static_cast<int>(m.comb_sizes[1 + c] * scale * sz),
                               comb_filter(m.filter[1 + c], damp_, fb), fb);
             }
             // fm1-d50 (#9): the pre-delay line in the words the allpasses' slots leave free (after the third allpass, up to the entrance)
@@ -785,7 +788,7 @@ public:
             early_ = kEarlyMix * t.early;
             // fm1-d50: the right side's early part, the left's before its last allpass, delayed 0.6 of that allpass
             // (no lag of the left's impulse response): in the words after the second allpass, which nothing else uses
-            rdel_n_ = static_cast<int>(m.all_sizes[2] * scale * 0.6f);
+            rdel_n_ = static_cast<int>(m.all_sizes[2] * scale * sz * 0.6f);
             {
                 const int off = 1950 + static_cast<int>(m.all_sizes[1] * scale) + 2;
                 if (rdel_n_ > 3900 - off - 4) rdel_n_ = 3900 - off - 4;
@@ -793,8 +796,10 @@ public:
                 rdel_.clear();
             }
             for (int k = 0; k < 3; ++k) {
-                tap_ol_[k] = static_cast<int>(m.out_l[k] * scale) - 1;
-                tap_or_[k] = static_cast<int>(m.out_r[k] * scale) - 1;
+                tap_ol_[k] = static_cast<int>(m.out_l[k] * scale * sz) - 1;
+                tap_or_[k] = static_cast<int>(m.out_r[k] * scale * sz) - 1;
+                if (tap_ol_[k] < 0) tap_ol_[k] = 0;
+                if (tap_or_[k] < 0) tap_or_[k] = 0;
             }
         } else {
             // at(1) is the word just written: a 0 ms tap is the direct copy
