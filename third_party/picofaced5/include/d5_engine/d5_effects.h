@@ -683,6 +683,14 @@ private:
     ReverbSpec spec_{};
 };
 #else
+#ifdef D5_REVERB_ALT
+// fm1-d50: another algorithm in place of the reverb types (not the delays, the gates or the reverse types): the platform's (d50/hall.h).
+// reverb_alt on, Reverb::process gives it the room's input and takes its wet pair; the patch's send, balance and level apply as before.
+// Reverb::configure calls reverb_alt_reset, which empties its lines (the same memory as this reverb's).
+extern bool reverb_alt;
+void reverb_alt_reset();
+void reverb_alt_process(float x, float& l, float& r);
+#endif
 class Reverb {
 public:
     // pre_ms and damp < 0: the type's own. Other values (calibration and tests): this pre-delay in ms, this damping scale.
@@ -700,6 +708,9 @@ public:
         gain_ = 0.0f;
         gate_ = static_cast<int>(t.gate_ms * 0.001f * sr);
         reverse_ = static_cast<int>(t.reverse_ms * 0.001f * sr);
+#ifdef D5_REVERB_ALT
+        alt_ok_ = t.mode < 3 && gate_ == 0 && reverse_ == 0;
+#endif
         if (mode_ < 3) {
             const BossMode& m = boss_mode(mode_);
             // Panel types 17 and 18 (rows 16/17) tune the damping: the bright
@@ -830,6 +841,9 @@ public:
             tap_line_.clear();
             if (sync) sync_taps();
         }
+#ifdef D5_REVERB_ALT
+        if (alt_ok_ && reverb_alt) reverb_alt_reset();
+#endif
     }
 
     // fm1-d50: Delay sync (the FM-1's CLOCK page): the delay types' echo (the left tap; both lines of a cross delay) at ms, as far as the
@@ -921,6 +935,14 @@ public:
             r = xr * dry_only;
             return;
         }
+        float wet_k = wet_, pol_r = pol_r_;
+#ifdef D5_REVERB_ALT
+        if (alt_ok_ && reverb_alt) {
+            reverb_alt_process(x, wl, wr);
+            wet_k = 1.0f;
+            pol_r = 1.0f;
+        } else
+#endif
         if (mode_ < 3) {
             const BossMode& m = *boss_;
             float xin = x;
@@ -1051,8 +1073,8 @@ public:
         const float b = clamp01(spec_.balance);
         const float dry = b > 0.5f ? 2.0f * (1.0f - b) : 1.0f;
         const float wet = 2.0f * b;
-        l = xl * dry + wl * wet * wet_ * g;
-        r = xr * dry + pol_r_ * wr * wet * wet_ * g;
+        l = xl * dry + wl * wet * wet_k * g;
+        r = xr * dry + pol_r * wr * wet * wet_k * g;
         if (send == 0.0f && (wl < 0.0f ? -wl : wl) + (wr < 0.0f ? -wr : wr) < 1e-5f) { if (idle_ < kIdleSamples) ++idle_; }
         else idle_ = 0;
     }
@@ -1134,6 +1156,9 @@ private:
     float pol_r_ = 1.0f;
     static constexpr int kIdleSamples = 16000;   // fm1-d50: see process
     int idle_ = 0;
+#ifdef D5_REVERB_ALT
+    bool alt_ok_ = false;                 // fm1-d50: a reverb type, which reverb_alt replaces
+#endif
 };
 #endif  // D5_NO_REVERB
 

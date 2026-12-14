@@ -159,6 +159,11 @@ unsigned d50_voices_sounding(void);
  * D-50 keeps the D-50's routing: the Upper on the right, the Lower on the left. */
 void d50_output_mixed(unsigned on);
 unsigned d50_reverb(void);                               /* 1: the reverb has its lines (in the pool), 0: dry */
+/* HALL (ours: d50/hall.h): v[0] 1 the hall in place of the D-50's reverb types (0 the D-50's, the default), then its Size in m (10..50),
+ * Decay in tenths of a second (2..100), Pre-delay in ms (0..100), Tone, Early, Diffuse and Mod (0..100 each). The patches' reverb
+ * send, balance and level apply to it as to the D-50's; the delay, gate and reverse types stay the D-50's. Main loop. */
+void d50_hall(const uint8_t *v);
+unsigned d50_hall_words(void);                           /* the 16-bit words of the reverb's pool the hall's lines take at its Size */
 unsigned d50_cores(void);                                /* 2: a share of the sounding voices renders on CPU1 (fm1.toml cpu2) */
 unsigned d50_voice_limit(void);                          /* the CPU guard's cap on each tone's voices, 4..16, at most d50_voices' */
 unsigned d50_split_share(void);                          /* CPU1's share of the sounding voices, in sixteenths */

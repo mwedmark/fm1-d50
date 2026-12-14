@@ -69,8 +69,15 @@ static inline __attribute__((always_inline)) void d50_mark(int k)
 #define D5_MAX_BLOCK 96
 #define D5_FX_LAG 96
 #endif
+// HALL (d50/hall.h): the FX page's Reverb HALL in place of the reverb types, in the reverb's own pool (16-bit words, the caller's)
+#if defined(D5_REVERB_INT16) && defined(D5_REVERB_EXTERNAL_POOL) && !defined(D50_NO_HALL)
+#define D5_REVERB_ALT 1
+#endif
 #include "d5_engine/d5_patch.h"
 #include "d5_engine/d5_patch_map.h"
+#ifdef D5_REVERB_ALT
+#include "hall.h"
+#endif
 
 // No libc++ here: placement new by hand. The engine is constructed in d50_bind_flash, not by a static constructor.
 inline void *operator new(decltype(sizeof 0), void *where) noexcept { return where; }
@@ -214,7 +221,33 @@ void attach_reverb()
 {
     reverb_attached = true;
     patch->attach_reverb(reverb_lines, static_cast<int>(kFxState / 2U), reverb_lines + kFxState / 2U, static_cast<int>((kFxUnit - 4U) / 2U));
+#ifdef D5_REVERB_ALT
+    d5hall::hall.attach(reverb_lines, static_cast<int>(sizeof reverb_lines / sizeof reverb_lines[0]));   // (the two segments are one array)
+#endif
 }
+
+#ifdef D5_REVERB_ALT
+// The HALL settings (d50.h d50_hall): app.c's bytes, taken by the audio interrupt (d50_render) when the serial moves. On or off, or a new
+// Size, reconfigures the patch's reverb: that empties the lines, the D-50's or the hall's, which share the memory.
+volatile uint8_t hall_req[8];
+volatile uint32_t hall_serial;
+uint32_t hall_done;
+void hall_apply()
+{
+    d5hall::Params p;
+    p.size = hall_req[1];
+    p.decay = hall_req[2];
+    p.pre = hall_req[3];
+    p.tone = hall_req[4];
+    p.early = hall_req[5];
+    p.diffuse = hall_req[6];
+    p.mod = hall_req[7];
+    const bool was = d5::reverb_alt, on = hall_req[0] != 0U && reverb_attached;
+    const bool moved = d5hall::hall.set(p);
+    d5::reverb_alt = on;
+    if (was != on || (on && moved)) patch->set_reverb_type(patch->reverb_type());
+}
+#endif
 
 void push(uint32_t event)
 {
@@ -356,6 +389,9 @@ extern "C" int d50_bind_flash(void)
     if (program_now >= d50_programs()) program_now = 0;
     patch = new (patch_memory) d5::Patch();
     delay_sync_done = 0xFFFFFFFFU;               // (the new engine's reverb takes the Delay sync again: d50_render)
+#ifdef D5_REVERB_ALT
+    hall_done = hall_serial - 1U;                 // (and the HALL settings)
+#endif
 #if FM1B_SPLIT
     split.begin = &split_begin;
     split.wait = &split_wait;
@@ -1312,6 +1348,23 @@ extern "C" const char *d50_program_name(unsigned program)
 extern "C" const uint8_t *d50_patch_bytes(void) { return ready ? temp_patch : nullptr; }
 extern "C" unsigned d50_voices_sounding(void) { return sounding; }
 extern "C" unsigned d50_reverb(void) { return reverb_attached; }
+extern "C" void d50_hall(const uint8_t *v)
+{
+#ifdef D5_REVERB_ALT
+    for (unsigned i = 0; i < 8U; ++i) hall_req[i] = v[i];
+    hall_serial = hall_serial + 1U;
+#else
+    (void)v;
+#endif
+}
+extern "C" unsigned d50_hall_words(void)
+{
+#ifdef D5_REVERB_ALT
+    return static_cast<unsigned>(d5hall::hall.words_used());
+#else
+    return 0U;
+#endif
+}
 static volatile bool output_mixed = true;         // d50_output_mixed: the FM-1's Output setting, MIXED until app.c says otherwise
 extern "C" void d50_output_mixed(unsigned on) { output_mixed = on != 0; }
 extern "C" unsigned d50_voice_limit(void) { return static_cast<unsigned>(guard_cap); }
@@ -1367,6 +1420,12 @@ extern "C" void d50_render(int32_t *out, unsigned n)
         delay_sync_done = delay_sync_cms;
         patch->set_reverb_sync(static_cast<float>(delay_sync_done) * 0.01f);
     }
+#ifdef D5_REVERB_ALT
+    if (hall_serial != hall_done) {
+        hall_done = hall_serial;
+        hall_apply();
+    }
+#endif
 #if FM1_D50_PROF
     const uint32_t render_t0 = D50_T4;
 #endif
