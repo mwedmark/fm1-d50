@@ -40,6 +40,10 @@ struct Env5Spec {
     // -108 -- and munt implements the MT-32 sibling the same way. Rising
     // segments keep durations.
     float r[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    // fm1-d50: per-segment fall in dB/s for a segment into a sustain of 0 that starts at chip zero already (no distance to
+    // travel): Roland's D-50 VST falls from there at the release law's rate of the segment's own time byte (T4 50 / 60 / 80 /
+    // 100: 110 / 35 / 4.5 / 0.3 dB/s, the law's 112 / 36 / 4.2 / 0.5), where the empty segment ended the note at once.
+    float zr[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 };
 
 // ---------------------------------------------------------------------------
@@ -281,6 +285,7 @@ inline void build_tva_env(const EnvBytes& b, int key, int vel127,
         const int idx = env_clamp_idx(env_law(dist) + u125);
         out.t[k] = env_ramp_seconds(dist, idx);
         out.r[k] = 0.0f;
+        out.zr[k] = kRampClock * fast_exp2(-env_clamp_idx(u125) * 0.125f) * (6.0206f / 16.0f);
     }
     // Release: rate-constant, 1.25 on the byte, no law. In dB/s through
     // the 0.376 dB chip unit; Env5's rate semantics resolve the duration
@@ -453,6 +458,11 @@ private:
             const float to = to_zero ? z : (target < kFloor ? kFloor : target);
             coast_ = to_zero && spec_.zero > 0.0f;
             to_zero_ = to_zero || target < kFloor * 0.5f;   // fm1-d50: a low level held on purpose (the TVA floor) is no silence
+            if (coast_ && target <= 0.0f && spec_.zr[seg] > 0.0f && from <= to * 1.001f) {   // at chip zero, sustain 0: fall at the byte's rate
+                level_ = from; remaining_ = 0; step_ = 0.0f;
+                factor_ = fast_exp2(-spec_.zr[seg] * (0.16609640f / sr_));   // 10^(-zr / 20 / sr)
+                return;
+            }
             if (spec_.r[seg] > 0.0f) {
                 // Rate semantics: duration follows from the dB distance.
                 const float dist_db = 20.0f * std::log10(from / to);
