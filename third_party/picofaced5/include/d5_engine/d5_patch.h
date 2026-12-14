@@ -806,12 +806,21 @@ public:
                 reverb_.process(send, 0.5f * (ul * uw + ll * lw), 0.5f * (ur * uw + lr * lw), l, r);
             } else if (om == 1) {
                 reverb_.process(0.5f * (lo + up), lo, up, l, r);
-            } else if (om == 2) {
-                reverb_.process(up, 0.0f, up, l, r);
-                l = lo;
             } else {
-                reverb_.process(lo, lo, 0.0f, l, r);
-                r = up;
+                // fm1-d50: in modes 3 and 4 the tone that skips the reverb still takes the balance's dry factor (Roland's D-50 VST:
+                // balance 100 silences it), and both outputs sit 1.0 dB over mode 2's (tone balance 30 / 50 / 70 / 100, both sides).
+                const float bb = spec_.reverb.balance < 0.0f ? 0.0f : (spec_.reverb.balance > 1.0f ? 1.0f : spec_.reverb.balance);
+                const float dryf = bb > 0.5f ? 2.0f * (1.0f - bb) : 1.0f;
+                constexpr float kMode34 = 1.122f;
+                if (om == 2) {
+                    reverb_.process(up, 0.0f, up, l, r);
+                    l = lo * dryf;
+                } else {
+                    reverb_.process(lo, lo, 0.0f, l, r);
+                    r = up * dryf;
+                }
+                l *= kMode34;
+                r *= kMode34;
             }
         }
         l = saturate(l * spec_.volume);
