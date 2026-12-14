@@ -108,9 +108,11 @@ inline constexpr float kLowEqFreq[16] = {
 #ifndef D5_EQ_HIGH_SHELF
 #define D5_EQ_HIGH_SHELF 0   // fm1-d50: 0 every high band the peak with its Q (VC-1 and the VST: a cut is a dip, -12 at 2 kHz Q 4 reads -7.4 / -7.2 / -1.8 dB at 1.6 / 2.5 / 4 kHz on the VST, -8.1 / -7.9 / -2.7 here; the shelf read -3.7 / -8.3 / -11.0); 1 the shelf of issue #97
 #endif
+// fm1-d50: the centres Roland's D-50 VST puts its high band at (fitted, cut 12 dB, Q byte 4, a 33 Hz comb from 33 Hz to 14 kHz),
+// the top four lifted by what 32 kHz takes off them here; the panel's 250 / 300 / 350 kept (the VST's fits there are poor).
 inline constexpr float kHighEqFreq[22] = {
-    250, 300, 350, 420, 500, 600, 700, 840, 1000, 1200, 1400, 1700,
-    2000, 2400, 2800, 3400, 4000, 4800, 5700, 6700, 8000, 9500};
+    250, 300, 350, 402, 490, 582, 689, 821, 956, 1156, 1399, 1656,
+    2000, 2377, 2824, 3358, 3986, 4736, 5658, 6675, 8070, 9621};
 inline constexpr float kHighEqQ[9] = {0.3f, 0.5f, 0.7f, 1.0f, 1.4f,
                                       2.0f, 3.0f, 4.2f, 6.0f};
 
@@ -144,7 +146,16 @@ public:
         else
             high_.set_peaking(kHighEqFreq[hf], kHighEqQ[hq], spec.high_gain_db, sr);
 #else
-        high_.set_peaking(kHighEqFreq[hf], kHighEqQ[hq], spec.high_gain_db, sr);
+        // fm1-d50: the band's Q is that of its denominator, 1.66 x the table's for a boost and 0.59 x for a cut (RBJ Q = that / A,
+        // A = 10^(gain / 40)): Roland's D-50 VST fitted at 2 kHz, Q byte 4 (1.4), gains -12 / -9 / -6 / -3 / -2 / +2 / +3 / +6 /
+        // +9 / +12 dB reads RBJ Q 1.65 / 1.39 / 1.17 / 0.99 / 0.93 / 2.07 / 2.00 / 1.66 / 1.40 / 1.17 (this law: 1.65 / 1.39 / 1.17 /
+        // 0.98 / 0.93 / 2.07 / 1.95 / 1.64 / 1.38 / 1.16), the same factors at Q 0.3 and 6 and at 700 Hz. The plain RBJ Q made
+        // every boost too wide and every cut too narrow (a Calliope-style +12 dB band at 420 Hz: the low skirt 3.5 dB short).
+        {
+            const float g = spec.high_gain_db;
+            const float qd = kHighEqQ[hq] * (g >= 0.0f ? 1.66f : 0.59f);
+            high_.set_peaking(kHighEqFreq[hf], qd * std::pow(10.0f, -g / 40.0f), g, sr);
+        }
 #endif
         // A boost costs headroom: Roland's D-50 VST pulls the whole signal
         // down by half the boost (+12 dB low shelf: shelf +5.5, the rest
