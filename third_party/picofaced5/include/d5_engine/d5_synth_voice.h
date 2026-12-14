@@ -313,11 +313,21 @@ public:
             inv_edge_ = 1.0f / edge_frac_;
             if (spec_.resonance > 0.0f) {
                 res_on_ = true;
+                // fm1-d50: the resonance's own edge has a floor of its own, 2.9 samples: the VST's resonance at cutoff 80..100 sits at
+                // 5.2..5.5 kHz on notes 48..84 (2 x 2.9-3 samples at 32 kHz), where the 2.5-sample edge put it at 6.4..8.4 kHz.
+#ifndef D5_RES_EDGE_MIN_SAMPLES
+#define D5_RES_EDGE_MIN_SAMPLES 2.9f
+#endif
+                {
+                    float rmin = D5_RES_EDGE_MIN_SAMPLES * inc_ * mod.pitch;
+                    if (rmin > 0.5f) rmin = 0.5f;
+                    inv_res_ = 1.0f / (edge_frac_ > rmin ? edge_frac_ : rmin);
+                }
                 // One sample's worth of decay, for each half of the pulse.
                 // The step in `over` is the phase step scaled by the edge;
                 // pitch modulation moves it by well under a percent inside
                 // a block, which the envelope cannot show.
-                const float dover = inc_ * mod.pitch * inv_edge_;
+                const float dover = inc_ * mod.pitch * inv_res_;
                 const float kp = fast_exp2(-0.125f * res_decay_f_ * dover);
                 const float kn = fast_exp2(-0.125f * (res_decay_f_ + 0.25f) * dover);
                 const float dc = fast_cos(0.5f * dover);   // one sample of turn
@@ -415,6 +425,7 @@ public:
         }
         const float e = edge_frac_;
         const float inv_e = inv_edge_;
+        const float inv_r = inv_res_;
         const float h_frac = h_frac_;
         const float atten = atten_;
         const float inc = inc_;
@@ -472,7 +483,7 @@ public:
                 float df = res_decay_f;
                 int hi = 0;
                 if (rr >= e_h) { sgn = -1.0f; rr -= e_h; df += 0.25f; hi = 1; }
-                const float over = rr * inv_e;
+                const float over = rr * inv_r;
                 if (hi != res_half) {
                     res_half = hi;
                     const float d0 = fast_exp2(-0.125f * df * over);
@@ -574,6 +585,7 @@ private:
     static constexpr float kCutoffMax = 272.0f;   // fm1-d50: munt's LA32 range is 240; the D-50's key-following cap reaches 264 at C1
     float edge_frac_ = 0.5f;       // cosine edge as fraction of the period
     float inv_edge_ = 2.0f;        // 1/edge_frac_, a block constant
+    float inv_res_ = 2.0f;         // the resonance's: 1/max(edge_frac_, its floor)
     float pulse_frac_ = 0.5f;
     float h_frac_ = 0.0f;
     float dc_shape_ = 0.0f;        // mean of the bare shape (duty imbalance)
