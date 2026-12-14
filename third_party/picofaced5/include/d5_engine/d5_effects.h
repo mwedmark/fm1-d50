@@ -515,32 +515,35 @@ struct ReverbType {
                             // of the Boss geometry (the small rooms: the VST's energy peaks 20-40 ms, the full allpasses put it at 60)
 };
 
-inline constexpr ReverbType kReverbTypes[32] = {
-    {1, 1, 1.23f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4069f, 1.00f, 1.00f, false, 0.00f, 1.00f, 12.00f, 0.79f, false, 0.00f, 0.00f, 0.00f}, //  1 Small Hall   (VST late tail 1.6 s)
+#ifndef D5_REVERB_TABLE_CONST
+#define D5_REVERB_TABLE_CONST constexpr   // host fitting builds define it empty and patch rows at run time
+#endif
+inline D5_REVERB_TABLE_CONST ReverbType kReverbTypes[32] = {
+    {1, 1, 1.529f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4151f, 1.00f, 1.00f, false, 0.00f, 0.89f, 12.00f, 0.37f, false, 0.00f, 0.00f, 0.00f, 0.938f}, //  1 Small Hall   (VST late tail 1.6 s)
     {1, 6, 1.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4637f, 1.00f, 1.00f, false, 0.00f, 1.00f, 7.00f, 0.74f, false, 0.00f, 0.00f, 0.00f}, //  2 Medium Hall  (VST late tail 2.9 s)
-    {1, 5, 0.91f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4730f, 1.00f, 1.00f, false, 0.00f, 1.00f, 7.00f, 0.87f, false, 0.00f, 0.00f, 0.00f}, //  3 Large Hall   (VST late tail 3.2 s)
+    {1, 5, 0.939f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4926f, 1.00f, 1.00f, false, 0.00f, 1.05f, 7.00f, 0.77f, false, 0.00f, 0.00f, 0.00f, 0.986f}, //  3 Large Hall   (VST late tail 3.2 s)
     {1, 5, 0.95f, 0, 0, 0.0f, 0.0f, 0.0f, 0.5620f, 1.0f, 1.0f, false, 0.0f, 1.0f, 12.0f, 0.69f}, //  4 Chapel       (VST late tail 6.4 s)
-    {0, 0, 0.72f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.2716f, 1.00f, 1.00f, false, 0.00f, 1.00f, 11.00f, 2.05f, false, 0.00f, 0.00f, 0.00f, 0.57f}, //  5 Box (geometry x0.575: VST energy peaks 20-40 ms)
-    {2, 2, 0.58f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.5722f, 1.00f, 1.00f, false, 0.00f, 1.00f, 3.00f, 2.56f, false, 0.00f, 0.00f, 0.00f, 0.56f}, //  6 Small Metal Room (plate ring, geometry x0.56)
-    {0, 1, 0.34f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4321f, 1.00f, 1.00f, false, 0.00f, 1.00f, 16.00f, 4.00f, false, 0.00f, 0.00f, 0.00f, 0.66f}, //  7 Small Room   (T60 0.9, geometry x0.66)
-    {0, 3, 0.86f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.3021f, 1.00f, 1.00f, false, 0.00f, 1.00f, 14.00f, 1.54f, false, 0.00f, 0.00f, 0.00f}, //  8 Medium Room  (VST: under the 55 dB/s source; 1.0 s)
-    {1, 2, 0.77f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4019f, 1.00f, 1.00f, false, 0.00f, 1.00f, 7.00f, 1.35f, false, 0.00f, 0.00f, 0.00f}, //  9 Medium Large Room (VST late tail 2.0 s)
-    {0, 3, 1.25f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4617f, 1.00f, 1.00f, false, 0.00f, 1.00f, 7.00f, 0.20f, false, 0.00f, 0.00f, 0.00f}, // 10 Large Room (VST late tail 2.1 s; L/R correlation 0.00 with settled parameters)
+    {0, 0, 0.774f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.2691f, 1.00f, 1.00f, false, 0.00f, 1.01f, 11.00f, 2.31f, false, 0.00f, 0.00f, 0.00f, 0.563f}, //  5 Box (geometry x0.575: VST energy peaks 20-40 ms)
+    {2, 2, 0.440f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.5944f, 1.00f, 1.00f, false, 0.00f, 1.16f, 3.00f, 1.91f, false, 0.00f, 0.00f, 0.00f, 0.470f}, //  6 Small Metal Room (plate ring, geometry x0.56)
+    {0, 1, 0.291f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4466f, 1.00f, 1.00f, false, 0.00f, 0.91f, 16.00f, 4.26f, false, 0.00f, 0.00f, 0.00f, 0.597f}, //  7 Small Room   (T60 0.9, geometry x0.66)
+    {0, 3, 0.868f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.3413f, 1.00f, 1.00f, false, 0.00f, 1.06f, 14.00f, 1.38f, false, 0.00f, 0.00f, 0.00f, 0.989f}, //  8 Medium Room  (VST: under the 55 dB/s source; 1.0 s)
+    {1, 2, 0.699f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4622f, 1.00f, 1.00f, false, 0.00f, 0.83f, 7.00f, 1.42f, false, 0.00f, 0.00f, 0.00f, 1.000f}, //  9 Medium Large Room (VST late tail 2.0 s)
+    {0, 3, 1.349f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4375f, 1.00f, 1.00f, false, 0.00f, 1.07f, 7.00f, 0.32f, false, 0.00f, 0.00f, 0.00f, 0.966f}, // 10 Large Room (VST late tail 2.1 s; L/R correlation 0.00 with settled parameters)
     {3, 0, 1.00f, 113.7f, 112.6f, 0.00f, 0.0f, 0.0f, 0.0000f, 1.00f}, // 11 Single Delay (VST: left 113.7, right 112.6, no repeat)
     {3, 0, 1.00f, 179.9f, 180.1f, 0.09f, 0.0f, 0.0f, 0.0000f, 0.30f, 1.0f, true}, // 12 Cross Delay (VST: R 180.1, L 360.0 x0.30, R 540 x0.09)
     {3, 0, 1.00f, 225.0f, 225.1f, 0.13f, 0.0f, 0.0f, 0.0000f, 0.36f, 1.0f, true}, // 13 Cross Delay (VST: R 225.1, L 450.1 x0.36, R 675 x0.13)
     {3, 0, 1.00f, 297.0f, 148.6f, 0.19f, 0.0f, 0.0f, 0.0000f, 0.75f, 1.0f, true}, // 14 Cross Delay (VST: R 148.6, L 445.6 x0.75, R 594 x0.19)
-    {1, 6, 2.83f, 0, 0, 0.0f, 150.0f, 0.0f, 0.0000f, 1.0f, 1.0f, false, 0.0f, 1.0f, 22.0f, 1.0f, false, 0.0f, 0.0f, 35.0f}, // 15 Short Gate (VST: flat to 170 ms, then 35 dB / 100 ms)
-    {1, 6, 1.81f, 0, 0, 0.0f, 360.0f, 0.0f, 0.0000f, 1.0f, 1.0f, false, 0.0f, 1.0f, 45.0f, 1.0f, false, 0.0f, 0.0f, 17.5f}, // 16 Long Gate (VST: flat to 400 ms, then 17.5 dB / 100 ms)
-    {1, 5, 0.78f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.5760f, 1.00f, 1.00f, false, 0.00f, 0.85f, 22.00f, 0.71f, false, 0.00f, 0.00f, 0.00f}, // 17 Bright Hall (2.7 s, easier damping x0.85)
-    {1, 6, 0.52f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4218f, 1.00f, 1.00f, false, 0.00f, 1.25f, 3.00f, 1.73f, false, 0.00f, 0.00f, 0.00f}, // 18 Large Cave (dark: loop damping x1.25, T60 4.4; fb < 0.53 or it rings)
-    {2, 5, 0.48f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4923f, 1.00f, 1.00f, false, 0.00f, 1.00f, -1.00f, 4.00f, false, 0.00f, 0.00f, 0.00f}, // 19 Steel Pan (plate, metallic)
+    {1, 6, 1.975f, 0.00f, 0.00f, 0.0f, 150.0f, 0.0f, 0.6099f, 1.0f, 1.0f, false, 0.0f, 0.98f, 22.0f, 1.51f, false, 0.0f, 0.0f, 35.0f, 0.983f}, // 15 Short Gate (VST: flat to 170 ms, then 35 dB / 100 ms)
+    {1, 6, 2.107f, 0.00f, 0.00f, 0.0f, 360.0f, 0.0f, 0.6078f, 1.0f, 1.0f, false, 0.0f, 1.08f, 45.0f, 0.41f, false, 0.0f, 0.0f, 17.5f, 0.978f}, // 16 Long Gate (VST: flat to 400 ms, then 17.5 dB / 100 ms)
+    {1, 5, 0.774f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.6141f, 1.00f, 1.00f, false, 0.00f, 0.76f, 22.00f, 0.64f, false, 0.00f, 0.00f, 0.00f, 0.997f}, // 17 Bright Hall (2.7 s, easier damping x0.85)
+    {1, 6, 0.532f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4308f, 1.00f, 1.00f, false, 0.00f, 1.22f, 3.00f, 1.96f, false, 0.00f, 0.00f, 0.00f, 0.983f}, // 18 Large Cave (dark: loop damping x1.25, T60 4.4; fb < 0.53 or it rings)
+    {2, 5, 0.222f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.5075f, 1.00f, 1.00f, false, 0.00f, 1.18f, -1.00f, 4.29f, false, 0.00f, 0.00f, 0.00f, 0.918f}, // 19 Steel Pan (plate, metallic)
     {3, 0, 1.00f, 248.0f, 12.3f, 0.50f, 0.0f, 0.0f, 0.0000f, 0.50f}, // 20 Delay (VST: L 248.5 x0.5 and repeats x0.5; R 12.3 x1 then the same)
     {3, 0, 1.00f, 343.2f, 337.6f, 0.31f, 0.0f, 0.0f, 0.0000f, 1.00f}, // 21 Delay (VST: L 343.2, R 337.6, repeats x0.31)
     {3, 0, 1.00f, 157.5f, 156.6f, 0.13f, 0.0f, 0.0f, 0.0000f, 0.36f, 1.0f, true}, // 22 Cross Delay (VST: R 156.6, L 314.1 x0.36, R 472 x0.13)
     {3, 0, 1.00f, 253.1f, 253.2f, 0.19f, 0.0f, 0.0f, 0.0000f, 0.44f, 1.0f, true}, // 23 Cross Delay (VST: R 253.2, L 506.3 x0.44, R 760 x0.19)
     {3, 0, 1.00f, 137.2f, 274.6f, 0.42f, 0.0f, 0.0f, 0.0000f, 0.89f, 1.0f, true}, // 24 Cross Delay (VST: R 274.6, L 411.8 x0.89, R 686 x0.42)
-    {1, 6, 2.12f, 0, 0, 0.0f, 260.0f, 0.0f, 0.0000f, 1.0f, 1.0f, false, 0.0f, 1.0f, 37.0f, 1.0f, false, 0.0f, 0.0f, 27.0f}, // 25 Gate Reverb (VST: flat to 300 ms, then 27 dB / 100 ms)
+    {1, 6, 2.090f, 0.00f, 0.00f, 0.0f, 260.0f, 0.0f, 0.6381f, 1.0f, 1.0f, false, 0.0f, 0.74f, 37.0f, 1.00f, false, 0.0f, 0.0f, 27.0f, 0.999f}, // 25 Gate Reverb (VST: flat to 300 ms, then 27 dB / 100 ms)
     {1, 6, 2.03f, 0, 0, 0.0f, 0.0f, 320.0f, 0.0000f, 1.0f, 1.0f, false, 0.0f, 1.0f, 22.0f, 1.0f, false, 0.0f, 0.0f, 17.0f}, // 26 Reverse Gate (VST: -38 dB to 0 over 320 ms, then 17 dB / 100 ms)
     {1, 6, 2.46f, 0, 0, 0.0f, 0.0f, 400.0f, 0.0000f, 1.0f, 1.0f, false, 0.0f, 1.0f, 22.0f, 1.0f, false, 0.0f, 0.0f, 17.0f}, // 27 Reverse Gate (VST: -38 dB to 0 over 400 ms, then 17 dB / 100 ms)
     // 28-30 Slap Back (fm1-d50, VST: no single echo but a diffuse cluster that starts 170 / 160 / 150 ms after the note, peaks 50 /
@@ -549,8 +552,8 @@ inline constexpr ReverbType kReverbTypes[32] = {
     {3, 0, 0.62f, 170,   0, 0.50f,  0.0f,   0.0f, 0.0000f,  0.13f, 1.0f, false, 0.0f, 1.0f, -1.0f, 1.0f, true,  2.0f,  3.0f}, // 28 Slap Back (short)
     {3, 0, 0.64f, 160,   0, 0.66f,  0.0f,   0.0f, 0.0000f,  0.27f, 1.0f, false, 0.0f, 1.0f, -1.0f, 1.0f, true,  7.1f,  6.3f}, // 29 Slap Back (mid)
     {3, 0, 0.50f, 150,   0, 0.84f,  0.0f,   0.0f, 0.0000f,  0.38f, 1.0f, false, 0.0f, 1.0f, -1.0f, 1.0f, true, 11.8f, 10.5f}, // 30 Slap Back (long)
-    {1, 7, 0.65f,   0,   0, 0.0f,   0.0f,   0.0f, 0.0000f}, // 31 Twisted Space (T60 ~14 s)
-    {1, 6, 0.25f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.6200f, 1.00f, 1.00f, false, 0.00f, 1.00f, 21.00f, 2.47f, false, 0.00f, 0.00f, 0.00f}, // 32 Space (6.2 s)
+    {1, 7, 1.145f, 0.00f, 0.00f, 0.0f, 0.0f, 0.0f, 0.5717f, 1.00f, 1.00f, false, 0.00f, 0.98f, -1.00f, 1.68f, false, 0.00f, 0.00f, 0.00f, 0.999f}, // 31 Twisted Space (T60 ~14 s)
+    {1, 6, 0.322f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.6522f, 1.00f, 1.00f, false, 0.00f, 1.02f, 21.00f, 2.21f, false, 0.00f, 0.00f, 0.00f, 0.901f}, // 32 Space (6.2 s)
 };
 
 #ifdef D5_REVERB_TABLE_EXPERIMENT
