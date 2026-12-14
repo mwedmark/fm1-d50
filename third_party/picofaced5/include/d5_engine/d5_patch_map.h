@@ -149,6 +149,16 @@ inline constexpr float kPModCurve[101] = {
     0.700787f, 0.724409f, 0.748031f, 0.771654f, 0.795276f, 0.826772f, 0.858268f, 0.881890f,
     0.905512f, 0.929134f, 0.952756f, 0.984252f, 1.000000f};
 
+// fm1-d50: the VST's P-Mod LFO depth over kPModCurve's, at depth 0, 10, .. 100, interpolated (see map_common)
+inline float pmod_trim(int d) {
+    static constexpr float kTrim[11] = {0.0f, 0.82f, 0.90f, 0.92f, 0.94f, 0.95f, 0.97f, 0.98f, 0.99f, 1.0f, 1.0f};
+    if (d <= 5) return 0.0f;
+    if (d >= 100) return 1.048f;              // (VST 1226 cents p2p at 100, here 1141 on the curve)
+    if (d < 10) return kTrim[1] * static_cast<float>(d - 5) / 5.0f;
+    const int i = d >= 100 ? 9 : d / 10;
+    return kTrim[i] + (kTrim[i + 1] - kTrim[i]) * static_cast<float>(d - 10 * i) * 0.1f;
+}
+
 // A P-ENV level byte -- panel -50..+50 around 50 -- through the ROM's own
 // magnitude curve (kPEnvLevel, IC25 0x14D5), normalized to -1..+1. The
 // per-note velocity scale turns it into cents in PitchEnv::start.
@@ -416,7 +426,11 @@ inline void map_common(const uint8_t* c, ToneSpec& tone) {
     // full scale +-600 cents. The ROM merges the two controller terms
     // additively at 0x1552, ahead of the same 0x0FFF clamp that caps the
     // LFO depth -- a lever and a hard press can overdrive into one clamp.
-    const float pmod = kPModCurve[c[22] > 100 ? 100 : c[22]];
+    // fm1-d50: and trimmed to Roland's D-50 VST (one saw partial on LFO-1, a triangle at rate 50; p2p pitch of the fundamental,
+    // fresh-process renders): on the curve alone the vibrato ran 9 to 24 % deep below depth 50 (VST 36 / 91 / 145 / 272 cents at
+    // 10 / 20 / 30 / 50, here 45 / 99 / 162 / 288) and still at depth 5 (VST none, here 18), within 2 % from 60 to 95.
+    const int pm = c[22] > 100 ? 100 : c[22];
+    const float pmod = kPModCurve[pm] * pmod_trim(pm);
     v.pitch_lfo[0].depth *= pmod;
     v.pitch_lfo[1].depth *= pmod;
     v.lever_amount = kPModCurve[c[23] > 100 ? 100 : c[23]];
