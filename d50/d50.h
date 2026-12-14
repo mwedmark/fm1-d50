@@ -83,6 +83,10 @@ unsigned d50_sep_channel(void);
  * the Lower on the caller's (d50_note), whatever the patch's key mode and SepCH; 0 (the default) as the patch has it. Main loop; the
  * caller turns the notes off (d50_panic). */
 void d50_separate(unsigned upper);
+/* The FM-1's CLOCK page (ours, the D-50 has no MIDI sync): chase_samples, Chase Play's step at D50_RATE from the tempo (0: the patch's Chase
+ * Time; kept within 32 ms .. 4.1 s), delay_cms the delay reverb types' echo in hundredths of a ms (0: the type's own; as far as the line
+ * reaches, about 359 ms). Main loop. */
+void d50_sync(unsigned chase_samples, unsigned delay_cms);
 void d50_sep(unsigned status, unsigned d1, unsigned d2);
 /* Channel pressure (aftertouch), 0..127 */
 void d50_pressure(unsigned value);

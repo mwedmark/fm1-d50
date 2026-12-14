@@ -20,10 +20,18 @@ typedef struct {
     uint8_t sep;                         /* the MIDI 2 page (ours; the record's padding, so an older one reads 0): SEP_ON, and the Upper's
                                           * channel less 2 (mod 16), so 0 is channel 2 */
     uint8_t sep_lower;                   /* the Lower's channel less 1 with SEP_ON (0: channel 1) */
+    uint8_t clock;                       /* the CLOCK page (ours; 0 in an older record): CLOCK_EXT, the Chase and the Delay sync's division */
+    int8_t bpm_off;                      /* the internal tempo less 120 (40 .. 240 BPM; 0, 120 BPM, in an older record) */
+    uint8_t spare[2];
 } settings_t;
+#define CLOCK_EXT 0x80u                  /* the tempo from MIDI clock (24 a quarter note), the internal one when it stops */
+#define CLOCK_CHASE_MASK 7u              /* Chase sync: DIV_* (0 OFF: the patch's Chase Time) */
+#define CLOCK_DELAY_SHIFT 3u             /* Delay sync: DIV_* (0 OFF: the delay types' own times) */
+#define CLOCK_DELAY_MASK (7u << CLOCK_DELAY_SHIFT)
+#define SET_V3_BYTES 16u                 /* the record before the clock: it loads, with INT 120 and both syncs OFF */
 #define SEP_ON 0x80u                     /* each tone on its own channel (d50.h d50_separate); off (the default): both on the basic channel */
 #define SEP_UPPER_MASK 0x0Fu
-typedef char settings_size_check[sizeof(settings_t) == 16u ? 1 : -1];   /* (sep and sep_lower are the old record's padding: the size stays) */
+typedef char settings_size_check[sizeof(settings_t) == 20u ? 1 : -1];   /* (sep and sep_lower are the V3 record's padding) */
 #define SETUP_STORE_SAVE 0x01u           /* the internal memory kept in the flash only with SAVE; 0 (the default): by itself after a dump */
 #define SETUP_VOICES_SHIFT 1u            /* the polyphony cap (issue #8): 16 less each tone's voices at most, so 0 (an older record) is 16 */
 #define SETUP_VOICES_MASK (15u << SETUP_VOICES_SHIFT)
@@ -122,6 +130,8 @@ static void engine_mode(void)                /* the engine's mode from them and 
     else
         d50_mode(mono_m || poly_rx ? D50_MODE_POLY : D50_MODE_NORMAL, 0);
 }
+static volatile uint32_t clk_ms, clk_beat_ms, clk_count;   /* MIDI clock (midi_in): the last tick, the beat's first, the ticks in it */
+static volatile uint32_t ext_bpm10;              /* the tempo it gives, BPM x 10 (0: none yet) */
 static void midi_in(void)                    /* audio interrupt: the packets that came in */
 {
     uint32_t pkt;
@@ -131,6 +141,23 @@ static void midi_in(void)                    /* audio interrupt: the packets tha
         sensing_ms = plat_ms();                  /* (any message, the clock too: 0x4AE1) */
         if (st == 0xFEu)
             sensing_on = 1;                      /* Active Sensing: the watch armed (0x4AFC, #68) */
+        if (st == 0xF8u) {                       /* MIDI clock (the CLOCK page's EXT): the tempo from each 24 */
+            const uint32_t now = plat_ms();
+            if (now - clk_ms > 1000u) {          /* (the first after a pause: a beat starts) */
+                clk_count = 0;
+                clk_beat_ms = now;
+            }
+            clk_ms = now;
+            if (++clk_count >= 24u) {
+                const uint32_t d = now - clk_beat_ms;
+                if (d) {
+                    const uint32_t b = 600000u / d;   /* BPM x 10 */
+                    ext_bpm10 = ext_bpm10 ? (ext_bpm10 * 3u + b) / 4u : b;
+                }
+                clk_count = 0;
+                clk_beat_ms = now;
+            }
+        }
         if (st == 0xF8u || st == 0xFEu)
             continue;
         if (st < 0xF0u) {                        /* the D-50's channel test (0x4B81, #51, #60): the channel less the basic channel is the part */
@@ -431,7 +458,7 @@ static void settings_load(void)
     int n;
     memset(&set, 0, sizeof set);
     n = plat_store_load(OBJ_SETTINGS, &set, sizeof set);
-    if ((n != (int)sizeof set && n != (int)SET_OLD_BYTES && n != (int)SET_V2_BYTES) || set.magic != SET_MAGIC || set.octave < -2 ||
+    if ((n != (int)sizeof set && n != (int)SET_OLD_BYTES && n != (int)SET_V2_BYTES && n != (int)SET_V3_BYTES) || set.magic != SET_MAGIC || set.octave < -2 ||
         set.octave > 2 ||
         set.program > 63u) {
         memset(&set, 0, sizeof set);
@@ -451,6 +478,13 @@ static void settings_load(void)
     d50_device(set.midi & MIDI_CHANNEL);         /* the SysEx device ID: the basic channel's (issue #51) */
     set.sep &= SEP_ON | SEP_UPPER_MASK;
     set.sep_lower &= 15u;
+    set.clock &= CLOCK_EXT | CLOCK_CHASE_MASK | CLOCK_DELAY_MASK;
+    if ((set.clock & CLOCK_CHASE_MASK) > 5u)
+        set.clock &= ~CLOCK_CHASE_MASK;
+    if ((set.clock & CLOCK_DELAY_MASK) >> CLOCK_DELAY_SHIFT > 5u)
+        set.clock &= ~CLOCK_DELAY_MASK;
+    if (set.bpm_off < -80 || set.bpm_off > 120)
+        set.bpm_off = 0;
     sep_apply();
 }
 
@@ -823,14 +857,14 @@ enum { W_NONE, W_PART, W_TONE, W_PATCH, W_SET, W_PART4, W_TONE2 };   /* (W_PART4
                                                                         * target: the preset browser's) */          /* where a knob's value is: none, the partials, the tone commons, the patch block,
                                                            * app.c's own (SET_*) */
 enum { S_NUM, S_NUM1, S_CHASE, S_ONOFF, S_CONTROL, S_STORE, S_LF, S_HF, S_HQ, S_GAIN, S_CURVE, S_KEYMODE, S_NOTE, S_OUTPUT, S_TUNE,
-       S_SIGNED, S_XFER, S_XSTATE, S_RTYPE, S_CTYPE };    /* how a value is shown (S_RTYPE, S_CTYPE: the reverb's and the chorus's
+       S_SIGNED, S_XFER, S_XSTATE, S_RTYPE, S_CTYPE, S_SRC, S_DIV, S_CTIME };    /* how a value is shown (S_RTYPE, S_CTYPE: the reverb's and the chorus's
                                                            * type, its name when it fits, and in a popup while the knob turns) */
 enum { SET_OUTPUT, SET_VOICES, SET_VCURVE, SET_STORE, SET_CHANNEL, SET_OMNI, SET_CONTROL, SET_LOCAL, SET_TUNE, SET_TRANSPOSE, SET_XFER,
-       SET_XSTATE, SET_CHASE, SET_SEP, SET_SEP_UPPER, SET_SEP_LOWER };
+       SET_XSTATE, SET_CHASE, SET_SEP, SET_SEP_UPPER, SET_SEP_LOWER, SET_CLK_SRC, SET_BPM, SET_CHASE_SYNC, SET_DELAY_SYNC };
 enum { T_ALL, T_UPPER, T_LOWER, T_TARGETS };               /* SEL's edit target (ui.target) */
 enum { CHIP_TARGET, CHIP_PATCH, CHIP_GLOBAL };             /* the header's chip: the target, or what the page edits */
 enum { G_HOME, G_EDIT, G_ENV, G_LFO, G_FX, G_SEQ, G_GLO };
-enum { P_HOME, P_FILTER, P_TONE, P_FENV, P_AENV, P_LFO, P_REVERB, P_CHORUS, P_EQ, P_EQQ, P_CHASE, P_SETUP, P_MIDI, P_MIDI2, P_TUNE,
+enum { P_HOME, P_FILTER, P_TONE, P_FENV, P_AENV, P_LFO, P_REVERB, P_CHORUS, P_EQ, P_EQQ, P_CHASE, P_SETUP, P_MIDI, P_MIDI2, P_CLOCK, P_TUNE,
        P_XFER, P_PAGES };
 typedef struct {
     const char *label;
@@ -874,7 +908,7 @@ static const gpage_t pages[P_PAGES] = {
       {"HIGH GAIN", W_TONE, 41, 1, 0, 24, S_GAIN}}},
     {"EQ Q", G_FX, CHIP_TARGET, {{"HIGH Q", W_TONE, 40, 1, 0, 8, S_HQ}, K_NONE, K_NONE, K_NONE}},
     {"CHASE", G_SEQ, CHIP_PATCH,
-     {{"MODE", W_PATCH, 34, 1, 0, 2, S_CHASE}, {"LEVEL", W_PATCH, 35, 1, 0, 100, S_NUM}, {"TIME", W_PATCH, 36, 1, 0, 100, S_NUM},
+     {{"MODE", W_PATCH, 34, 1, 0, 2, S_CHASE}, {"LEVEL", W_PATCH, 35, 1, 0, 100, S_NUM}, {"TIME", W_PATCH, 36, 1, 0, 100, S_CTIME},
       {"CHASE", W_SET, SET_CHASE, 1, 0, 1, S_ONOFF}}},
     {"SETUP", G_GLO, CHIP_GLOBAL,
      {{"OUTPUT", W_SET, SET_OUTPUT, 1, 0, 1, S_OUTPUT}, {"VOICES", W_SET, SET_VOICES, 1, 1, 16, S_NUM},
@@ -885,6 +919,9 @@ static const gpage_t pages[P_PAGES] = {
     {"MIDI 2", G_GLO, CHIP_GLOBAL,                         /* each tone on its own channel (d50.h d50_separate), kept with SAVE */
      {{"SEPARATE", W_SET, SET_SEP, 1, 0, 1, S_ONOFF}, {"UPPER CH", W_SET, SET_SEP_UPPER, 1, 0, 15, S_NUM1},
       {"LOWER CH", W_SET, SET_SEP_LOWER, 1, 0, 15, S_NUM1}, K_NONE}},
+    {"CLOCK", G_GLO, CHIP_GLOBAL,                          /* the tempo (ours: the D-50 has no MIDI sync), kept with SAVE */
+     {{"SOURCE", W_SET, SET_CLK_SRC, 1, 0, 1, S_SRC}, {"BPM", W_SET, SET_BPM, 1, 40, 240, S_NUM},
+      {"CHASE SYNC", W_SET, SET_CHASE_SYNC, 1, 0, 5, S_DIV}, {"DELAY SYNC", W_SET, SET_DELAY_SYNC, 1, 0, 5, S_DIV}}},
     {"TUNE", G_GLO, CHIP_GLOBAL,
      {{"MASTER TUNE", W_SET, SET_TUNE, 1, 0, 100, S_TUNE}, {"TRANSPOSE", W_SET, SET_TRANSPOSE, 1, 0, 24, S_SIGNED}, K_NONE, K_NONE}},
     {"TRANSFER", G_GLO, CHIP_GLOBAL,                       /* the Data Transfer menu (d50.h d50_transfer): K1 the item, SAVE as Enter */
@@ -936,6 +973,10 @@ static int32_t knob_value(const knob_t *k)
         case SET_XSTATE: return ui.xfer_on ? (ui.xfer_item == D50_XFER_LOAD || ui.xfer_item == D50_XFER_LOAD_O ? 1 : 2) : 0;
         case SET_CHASE: return d50_chase_on() ? 1 : 0;
         case SET_SEP: return set.sep & SEP_ON ? 1 : 0;
+        case SET_CLK_SRC: return set.clock & CLOCK_EXT ? 1 : 0;
+        case SET_BPM: return 120 + set.bpm_off;
+        case SET_CHASE_SYNC: return (int32_t)(set.clock & CLOCK_CHASE_MASK);
+        case SET_DELAY_SYNC: return (int32_t)((set.clock & CLOCK_DELAY_MASK) >> CLOCK_DELAY_SHIFT);
         case SET_SEP_UPPER: return (int32_t)sep_upper();
         case SET_SEP_LOWER: return set.sep_lower;
         default:
@@ -1021,6 +1062,13 @@ static void knob_edit(uint32_t slot, const knob_t *k, int32_t step)
 {
     uint32_t i;
     uint8_t v[4];
+    if (k->show == S_CTIME && (set.clock & CLOCK_CHASE_MASK)) {   /* Chase sync on: Time is the division (1/4 .. 1/16T) */
+        set.clock = (uint8_t)((set.clock & ~CLOCK_CHASE_MASK) |
+                              (uint32_t)clamp((int32_t)(set.clock & CLOCK_CHASE_MASK) + (step > 0 ? 1 : -1), 1, 5));
+        set_dirty = 1;
+        ui.redraw = 1;
+        return;
+    }
     if (k->show == S_RTYPE || k->show == S_CTYPE) {   /* the type's name over the page a moment */
         ui.pop_until = (plat_ms() + 1200u) | 1u;
         ui.pop_knob = (uint8_t)slot;
@@ -1079,6 +1127,21 @@ static void knob_edit(uint32_t slot, const knob_t *k, int32_t step)
     }
     case SET_XSTATE:
         return;
+    case SET_CLK_SRC:
+        set.clock = (uint8_t)(step > 0 ? set.clock | CLOCK_EXT : set.clock & ~CLOCK_EXT);
+        break;
+    case SET_BPM:
+        set.bpm_off = (int8_t)(clamp(120 + set.bpm_off + step, 40, 240) - 120);
+        break;
+    case SET_CHASE_SYNC:
+        set.clock = (uint8_t)((set.clock & ~CLOCK_CHASE_MASK) |
+                              (uint32_t)clamp((int32_t)(set.clock & CLOCK_CHASE_MASK) + (step > 0 ? 1 : -1), 0, 5));
+        break;
+    case SET_DELAY_SYNC:
+        set.clock = (uint8_t)((set.clock & ~CLOCK_DELAY_MASK) |
+                              (uint32_t)clamp((int32_t)((set.clock & CLOCK_DELAY_MASK) >> CLOCK_DELAY_SHIFT) + (step > 0 ? 1 : -1), 0, 5)
+                                  << CLOCK_DELAY_SHIFT);
+        break;
     case SET_SEP:
     case SET_SEP_UPPER:
     case SET_SEP_LOWER: {                        /* the MIDI 2 page: the notes off, then the engine's spec again (d50_separate) */
@@ -1115,6 +1178,37 @@ static void knob_edit(uint32_t slot, const knob_t *k, int32_t step)
     }
     set_dirty = 1;
     ui.redraw = 1;
+}
+/* The tempo (the CLOCK page): MIDI clock's with EXT while it comes (a tick within 1 s), else the internal one; BPM x 10 */
+static void uint_text(uint32_t v, char *b);
+static uint32_t text_len(const char *s);
+static void text_cat(char *d, const char *s);
+static const char *const div_names[6] = {"OFF", "1/4", "1/8", "1/8T", "1/16", "1/16T"};
+static const uint8_t div_per_beat[6] = {0, 1, 2, 3, 4, 6};     /* the steps a quarter note */
+static int clock_ext(void) { return (set.clock & CLOCK_EXT) && ext_bpm10 && plat_ms() - clk_ms < 1000u; }
+static uint32_t tempo10(void)
+{
+    uint32_t t = clock_ext() ? ext_bpm10 : (uint32_t)(120 + set.bpm_off) * 10u;
+    return t < 200u ? 200u : t > 3000u ? 3000u : t;
+}
+static void clock_text(char *t)                  /* "INT 120", "EXT 128" */
+{
+    t[0] = 0;
+    text_cat(t, clock_ext() ? "EXT " : "INT ");
+    uint_text((tempo10() + 5u) / 10u, t + text_len(t));
+}
+/* The syncs into the engine when they change (main loop): Chase Play's step and the delay types' echo, the division at the tempo */
+static void clock_poll(void)
+{
+    static uint32_t chase_was = 1u, delay_was = 1u;
+    const uint32_t t = tempo10(), c = set.clock & CLOCK_CHASE_MASK, d = (set.clock & CLOCK_DELAY_MASK) >> CLOCK_DELAY_SHIFT;
+    const uint32_t chase = c ? D50_RATE * 600u / (t * div_per_beat[c]) : 0u;
+    const uint32_t delay = d ? 60000000u / (t * div_per_beat[d]) : 0u;   /* hundredths of a ms */
+    if (chase != chase_was || delay != delay_was) {
+        chase_was = chase;
+        delay_was = delay;
+        d50_sync(chase, delay);
+    }
 }
 /* A page button: its group's first page, or the next one when the page shown is already the group's (after the last the first) */
 static void page_button(uint32_t group)
@@ -1619,6 +1713,15 @@ static void input(void)
 void app_input_only(void) { input(); }
 
 /* ------------------------------------------------------------------- the FM-1 view's large text (#107) --- */
+/* The screen's colours (owner-approved): a near-black green background, darker cells, the LCD's green for the text, a darker green for the
+ * labels, a pale green for the values, and the D-50 logo's blue for the bars, the target chip and the popup's title */
+#define UI_BG RGB(0x0B, 0x0E, 0x0B)
+#define UI_CELL RGB(0x12, 0x16, 0x12)
+#define UI_TEXT RGB(0x8C, 0xE6, 0x5A)
+#define UI_LABEL RGB(0x5F, 0xAE, 0x3E)
+#define UI_VALUE RGB(0xC8, 0xF7, 0xA8)
+#define UI_BLUE RGB(0x4F, 0x9B, 0xE8)
+#define UI_TRACK RGB(0x1D, 0x2A, 0x3A)
 /* The screen's bands: the header (0..31, as before), the middle (the patch, or the D-50's LCD) and the status lines below */
 #define VIEW_MID_Y 34u
 #define VIEW_MID_H 144u
@@ -1686,8 +1789,8 @@ static int32_t view_item(int32_t x, int32_t y, const char *label, const char *va
     const int32_t sp = (int32_t)text_w(&FONT_M, " ");
     if (!draw)
         return x + (int32_t)text_w(&FONT_M, label) + sp + (int32_t)text_w(&FONT_M, value);
-    x = cv_text(x, y, &FONT_M, label, C_GRAY);
-    return cv_text(x + sp, y, &FONT_M, value, C_WHITE);
+    x = cv_text(x, y, &FONT_M, label, UI_LABEL);
+    return cv_text(x + sp, y, &FONT_M, value, UI_TEXT);
 }
 /* The patch name in the large face, on one line or two (#107): a break at a space first, else after a hyphen or before a
  * capital that follows a small letter (DigitalNative/Dance), the two lines as even as they can be; else as much as fits */
@@ -1702,7 +1805,7 @@ static void view_name(const char *name)
     while (n && name[n - 1] == ' ')
         n--;
     if (view_width(&VIEW_NAME, name, n) <= maxw) {
-        view_text_n(6, (int32_t)(VIEW_MID_H - (uint32_t)(cap + 10)) / 2 - top, &VIEW_NAME, name, n, C_WHITE);
+        view_text_n(6, (int32_t)(VIEW_MID_H - (uint32_t)(cap + 10)) / 2 - top, &VIEW_NAME, name, n, UI_TEXT);
         return;
     }
     for (kind = 0; kind < 2u && !best; kind++)   /* 0: the spaces, 1: hyphens and capitals */
@@ -1732,8 +1835,8 @@ static void view_name(const char *name)
         uint32_t j = best;
         while (j < n && name[j] == ' ')
             j++;
-        view_text_n(6, y, &VIEW_NAME, name, best, C_WHITE);
-        view_text_n(6, y + pitch, &VIEW_NAME, name + j, n - j, C_WHITE);
+        view_text_n(6, y, &VIEW_NAME, name, best, UI_TEXT);
+        view_text_n(6, y + pitch, &VIEW_NAME, name + j, n - j, UI_TEXT);
     }
 }
 
@@ -1794,6 +1897,15 @@ static void knob_text(const knob_t *k, int32_t v, char *t)
     case S_STORE: s = v ? "SAVE" : "AUTO"; break;
     case S_KEYMODE: s = keymode[v]; break;
     case S_OUTPUT: s = v ? "D-50" : "MIXED"; break;
+    case S_SRC: s = v ? "EXT" : "INT"; break;
+    case S_DIV: s = div_names[v > 5 ? 0 : v]; break;
+    case S_CTIME:                                /* (Chase sync on: the division in place of the patch's Time) */
+        if (set.clock & CLOCK_CHASE_MASK) {
+            s = div_names[(set.clock & CLOCK_CHASE_MASK) > 5u ? 0u : set.clock & CLOCK_CHASE_MASK];
+            break;
+        }
+        uint_text((uint32_t)v, t);
+        return;
     case S_XFER: s = xfer[v]; break;
     case S_XSTATE: s = xstate[v]; break;
     case S_LF:
@@ -1878,13 +1990,13 @@ static void pop_line(uint32_t face, int32_t y, const char *s, uint32_t n)   /* c
     char b[24];
     uint32_t i;
     if (face == 0u) {
-        view_text_n(x, y - (int32_t)hg[1], &VIEW_NAME, s, n, C_WHITE);
+        view_text_n(x, y - (int32_t)hg[1], &VIEW_NAME, s, n, UI_VALUE);
         return;
     }
     for (i = 0; i < n && s[i] && i < sizeof b - 1u; i++)
         b[i] = s[i];
     b[i] = 0;
-    cv_text(x, y - (face == 1u ? 6 : 4), face == 1u ? &FONT_L : &FONT_M, b, C_WHITE);
+    cv_text(x, y - (face == 1u ? 6 : 4), face == 1u ? &FONT_L : &FONT_M, b, UI_VALUE);
 }
 /* The type's name over the page while its knob turns (ui.pop_until): a 240 x 144 box from PG_HEAD_H + 12 */
 static void pop_draw(void)
@@ -1894,13 +2006,13 @@ static void pop_draw(void)
     const char *name = type_name(k, v);
     char t[24];
     uint32_t face, n = text_len(name), i, best;
-    cv_begin(240, 144, C_BLACK);
-    cv_rect(4, 0, 232, 144, C_LINE);
-    cv_rect(6, 2, 228, 140, C_BLACK);
+    cv_begin(240, 144, UI_BG);
+    cv_rect(4, 0, 232, 144, UI_BLUE);
+    cv_rect(6, 2, 228, 140, UI_CELL);
     t[0] = 0;
     text_cat(t, k->show == S_RTYPE ? "REVERB " : "CHORUS ");
     uint_text((uint32_t)(v < 0 ? 0 : v) + 1u, t + text_len(t));
-    cv_text((240 - (int32_t)text_w(&FONT_B, t)) / 2, 12, &FONT_B, t, C_GRAY);
+    cv_text((240 - (int32_t)text_w(&FONT_B, t)) / 2, 12, &FONT_B, t, UI_BLUE);
     for (face = 0; face < 3u; face++) {
         if (pop_width(face, name, n) <= 220) {
             pop_line(face, 64, name, n);
@@ -1923,23 +2035,22 @@ static void knob_row(const gpage_t *g, uint32_t r, int32_t y, int32_t h)
 {
     char t[40];
     uint32_t i;
-    cv_begin(240, (uint32_t)h, C_BLACK);
-    cv_rect(119, 0, 1, h, C_LINE);
-    if (r == 0u)
-        cv_rect(0, h - 1, 240, 1, C_LINE);
+    cv_begin(240, (uint32_t)h, UI_BG);
+    for (i = 0; i < 2u; i++)                     /* the two cells, a gap of the background around them */
+        cv_rect((int32_t)i * 120 + 2, 2, 116, h - 4, UI_CELL);
     for (i = 0; i < 2u; i++) {
         const knob_t *k = &g->k[2u * r + i];
         const int32_t x0 = (int32_t)i * 120 + 8, v = k->where == W_NONE ? -1 : knob_value(k);
-        cv_text(x0, 4, &FONT_XS, k->label, C_GRAY);
+        cv_text(x0, 4, &FONT_XS, k->label, UI_LABEL);
         knob_text(k, v, t);
         if ((k->show == S_RTYPE || k->show == S_CTYPE) && v >= 0 && (int32_t)text_w(&FONT_M, type_name(k, v)) <= 104) {
             t[0] = 0;                            /* (the name, where it fits) */
             text_cat(t, type_name(k, v));
         }
-        big_text(x0, 20, 104, h - 34, t, v < 0 ? C_DIM : C_HI);
-        if (v >= 0 && k->hi > k->lo && k->show != S_XSTATE) {
-            cv_rect(x0, h - 10, 104, 4, C_LINE);
-            cv_rect(x0, h - 10, 104 * (v - k->lo) / (k->hi - k->lo), 4, C_HI);
+        big_text(x0, 20, 104, h - 34, t, v < 0 ? UI_LABEL : UI_VALUE);
+        if (v >= 0 && k->hi > k->lo && k->show != S_XSTATE && !(k->show == S_CTIME && (set.clock & CLOCK_CHASE_MASK))) {
+            cv_rect(x0, h - 10, 104, 4, UI_TRACK);
+            cv_rect(x0, h - 10, 104 * (v - k->lo) / (k->hi - k->lo), 4, UI_BLUE);
         }
     }
     cv_blit(0, (uint32_t)y);
@@ -1954,40 +2065,41 @@ static void home_draw(void)
     const char *name = d50_program_name(set.program);
     uint32_t n;
     int32_t x;
-    cv_begin(240, HM_HEAD_H, C_BLACK);
+    cv_begin(240, HM_HEAD_H, UI_BG);
     if (plat_ms() < ui.msg_until) {
-        x = cv_text(8, 4, &FONT_B, ui.msg[0], C_WHITE);
-        cv_text(x + 8, 4, &FONT_B, ui.msg[1], C_HI);
+        x = cv_text(8, 4, &FONT_B, ui.msg[0], UI_TEXT);
+        cv_text(x + 8, 4, &FONT_B, ui.msg[1], UI_VALUE);
     } else {
         uint_text(d50_voices_sounding(), v);
-        x = cv_text(8, 4, &FONT_B, "VOICES", C_GRAY);
-        x = cv_text(x + 6, 4, &FONT_B, v, C_WHITE);
+        x = cv_text(8, 4, &FONT_B, "VOICES", UI_LABEL);
+        x = cv_text(x + 6, 4, &FONT_B, v, UI_TEXT);
         uint_text(plat_cpu_pct(), v);
         text_cat(v, "%");
-        x = cv_text(x + 14, 4, &FONT_B, "CPU", C_GRAY);
-        cv_text(x + 6, 4, &FONT_B, v, C_WHITE);
+        x = cv_text(x + 14, 4, &FONT_B, "CPU", UI_LABEL);
+        cv_text(x + 6, 4, &FONT_B, v, UI_TEXT);
         v[0] = set.octave < 0 ? '-' : set.octave > 0 ? '+' : 0;
         v[1] = 0;
         uint_text((uint32_t)(set.octave < 0 ? -set.octave : set.octave), v + text_len(v));
         x = 232 - (int32_t)text_w(&FONT_B, v);
-        cv_text(x, 4, &FONT_B, v, C_WHITE);
-        cv_text(x - 6 - (int32_t)text_w(&FONT_B, "OCT"), 4, &FONT_B, "OCT", C_GRAY);
+        cv_text(x, 4, &FONT_B, v, UI_TEXT);
+        cv_text(x - 6 - (int32_t)text_w(&FONT_B, "OCT"), 4, &FONT_B, "OCT", UI_LABEL);
     }
-    cv_rect(0, HM_HEAD_H - 1, 240, 1, C_LINE);
+    cv_rect(0, HM_HEAD_H - 1, 240, 1, UI_CELL);
     cv_blit(0, 0);
-    cv_begin(240, HM_PATCH_H, C_BLACK);
+    cv_begin(240, HM_PATCH_H, UI_BG);
     patch_number(t, set.program);
-    x = cv_text(8, 0, &FONT_L, t, C_HI);
+    x = cv_text(8, 0, &FONT_L, t, UI_VALUE);
     if (d50_chase_on())
-        cv_text(x + 12, 10, &FONT_XS, "CHASE", C_HI);
-    cv_text(232 - (int32_t)text_w(&FONT_B, "D-50"), 8, &FONT_B, "D-50", C_WHITE);
+        cv_text(x + 12, 10, &FONT_XS, "CHASE", UI_BLUE);
+    clock_text(t);                               /* the tempo at the right: "INT 120", "EXT 128" */
+    cv_text(232 - (int32_t)text_w(&FONT_B, t), 8, &FONT_B, t, UI_LABEL);
     for (n = 0; name[n] && n < sizeof t - 1u; n++)
         t[n] = name[n];
     while (n && t[n - 1u] == ' ')
         n--;
     t[n] = 0;
-    big_text(8, 32, 224, 36, t, C_WHITE);
-    cv_rect(0, HM_PATCH_H - 1, 240, 1, C_LINE);
+    big_text(8, 32, 224, 36, t, UI_TEXT);
+    cv_rect(0, HM_PATCH_H - 1, 240, 1, UI_CELL);
     cv_blit(0, HM_HEAD_H);
     knob_row(&pages[P_HOME], 0, HM_HEAD_H + HM_PATCH_H, HM_ROW_H);
     knob_row(&pages[P_HOME], 1, HM_HEAD_H + HM_PATCH_H + HM_ROW_H, HM_ROW_H);
@@ -2000,29 +2112,29 @@ static void page_draw(void)
     char t[40];
     uint32_t i, r, first = 0, count = 0;
     int32_t x, cw;
-    cv_begin(240, PG_HEAD_H, C_BLACK);           /* the header: the title large (or a message), the chip at the right */
+    cv_begin(240, PG_HEAD_H, UI_BG);           /* the header: the title large (or a message), the chip at the right */
     cw = (int32_t)text_w(&FONT_B, chip) + 14;
-    cv_rect(232 - cw, 8, cw, 24, C_HI);
-    cv_text(232 - cw + 7, 12, &FONT_B, chip, C_BLACK);
+    cv_rect(232 - cw, 8, cw, 24, UI_BLUE);
+    cv_text(232 - cw + 7, 12, &FONT_B, chip, UI_BG);
     if (plat_ms() < ui.msg_until) {
-        x = cv_text(8, 12, &FONT_B, ui.msg[0], C_WHITE);
-        cv_text(x + 8, 12, &FONT_B, ui.msg[1], C_HI);
+        x = cv_text(8, 12, &FONT_B, ui.msg[0], UI_TEXT);
+        cv_text(x + 8, 12, &FONT_B, ui.msg[1], UI_VALUE);
     } else if ((int32_t)text_w(&FONT_L, g->title) <= 232 - cw - 16) {
-        cv_text(8, (PG_HEAD_H - (int32_t)FONT_L.h) / 2, &FONT_L, g->title, C_WHITE);
+        cv_text(8, (PG_HEAD_H - (int32_t)FONT_L.h) / 2, &FONT_L, g->title, UI_TEXT);
     } else {
-        cv_text(8, (PG_HEAD_H - (int32_t)FONT_M.h) / 2, &FONT_M, g->title, C_WHITE);
+        cv_text(8, (PG_HEAD_H - (int32_t)FONT_M.h) / 2, &FONT_M, g->title, UI_TEXT);
     }
-    cv_rect(0, PG_HEAD_H - 1, 240, 1, C_LINE);
+    cv_rect(0, PG_HEAD_H - 1, 240, 1, UI_CELL);
     cv_blit(0, 0);
     if (ui.pop_until) {                          /* the popup, the rows around it blank */
-        cv_begin(240, 12, C_BLACK);
+        cv_begin(240, 12, UI_BG);
         cv_blit(0, PG_HEAD_H);
         cv_blit(0, PG_HEAD_H + 12 + 144);
         pop_draw();
     }
     for (r = 0; r < 2u && !ui.pop_until; r++)   /* the knobs: K1 K2 above, K3 K4 below */
         knob_row(g, r, PG_HEAD_H + (int32_t)r * PG_ROW_H, PG_ROW_H);
-    cv_begin(240, PG_FOOT_H, C_BLACK);           /* the footer: the patch's number and name, the page in its group */
+    cv_begin(240, PG_FOOT_H, UI_BG);           /* the footer: the patch's number and name, the page in its group */
     for (i = 0; i < P_PAGES; i++)
         if (pages[i].group == g->group) {
             if (!count)
@@ -2033,7 +2145,7 @@ static void page_draw(void)
     text_cat(t, "/");
     uint_text(count, t + text_len(t));
     x = 232 - (int32_t)text_w(&FONT_B, t);
-    cv_text(x, (PG_FOOT_H - (int32_t)FONT_B.h) / 2, &FONT_B, t, C_GRAY);
+    cv_text(x, (PG_FOOT_H - (int32_t)FONT_B.h) / 2, &FONT_B, t, UI_LABEL);
     patch_number(t, set.program);
     if (bound) {
         const char *name = d50_program_name(set.program);
@@ -2047,7 +2159,7 @@ static void page_draw(void)
         while (n && (int32_t)text_w(&FONT_B, t) > x - 16)   /* (what fits before the page) */
             t[--n] = 0;
     }
-    cv_text(8, (PG_FOOT_H - (int32_t)FONT_B.h) / 2, &FONT_B, t, C_WHITE);
+    cv_text(8, (PG_FOOT_H - (int32_t)FONT_B.h) / 2, &FONT_B, t, UI_TEXT);
     cv_blit(0, (uint32_t)PG_FOOT_Y);
 }
 static void draw(void)
@@ -2068,39 +2180,39 @@ static void draw(void)
     }
     if (paged) {                                 /* (the rows between the browser's bands) */
         paged = 0;
-        lcd_fill(0, 0, 240, 240, C_BLACK);
+        lcd_fill(0, 0, 240, 240, UI_BG);
     }
-    cv_begin(240, 32, C_BLACK);
+    cv_begin(240, 32, UI_BG);
     if (now < ui.msg_until && !(bound && (set.lcd & LCD_SHOWN))) {   /* (with the LCD, the message is in it) */
-        int32_t x = cv_text(10, 6, &FONT_B, ui.msg[0], C_WHITE);
-        cv_text(x + 8, 6, &FONT_B, ui.msg[1], C_HI);
+        int32_t x = cv_text(10, 6, &FONT_B, ui.msg[0], UI_TEXT);
+        cv_text(x + 8, 6, &FONT_B, ui.msg[1], UI_VALUE);
     } else if (own_view) {                       /* the FM-1 view (#107): the patch number large, then D-50 at the right */
         int32_t x;
         patch_number(t, p);
-        x = cv_text(8, 0, &FONT_L, t, C_HI);
+        x = cv_text(8, 0, &FONT_L, t, UI_VALUE);
         if (d50_chase_on())
-            cv_text(x + 12, 10, &FONT_XS, "CHASE", C_HI);
-        cv_text(232 - (int32_t)text_w(&FONT_B, "D-50"), 6, &FONT_B, "D-50", C_WHITE);
+            cv_text(x + 12, 10, &FONT_XS, "CHASE", UI_VALUE);
+        cv_text(232 - (int32_t)text_w(&FONT_B, "D-50"), 6, &FONT_B, "D-50", UI_TEXT);
     } else {
-        cv_text(10, 6, &FONT_B, "D-50", C_WHITE);
-        cv_text(70, 10, &FONT_XS, "fm1-base", C_DIM);
+        cv_text(10, 6, &FONT_B, "D-50", UI_TEXT);
+        cv_text(70, 10, &FONT_XS, "fm1-base", UI_LABEL);
         if ((set.lcd & LCD_SHOWN) && d50_banks() > 1u) {   /* (the LCD says I or C: which card is this screen's to say) */
             char b[8] = "BANK  ";
             b[5] = (char)('1' + set.bank);
-            cv_text(120, 10, &FONT_XS, b, C_GRAY);
+            cv_text(120, 10, &FONT_XS, b, UI_LABEL);
         }
         if (d50_chase_on())
-            cv_text(180, 10, &FONT_XS, "CHASE", C_HI);
+            cv_text(180, 10, &FONT_XS, "CHASE", UI_VALUE);
     }
     cv_blit(0, 0);
-    cv_begin(240, VIEW_MID_H, C_BLACK);
+    cv_begin(240, VIEW_MID_H, UI_BG);
     if (ui.boot_until) {                         /* the D-50's power-on message (#81): always the LCD at true size, whatever the view */
         uint32_t pitch = lcd_pitch();
         lcd_scheme = lcd_scheme_of();
         lcd_boot_screen();
         lcd_draw((int32_t)(VIEW_MID_H - lcd_height(pitch)) / 2, pitch);
     } else if (!bound) {
-        cv_text(10, 20, &FONT_M, "NO D-50 DATA", C_HI);
+        cv_text(10, 20, &FONT_M, "NO D-50 DATA", UI_VALUE);
     } else if (set.lcd & LCD_SHOWN) {            /* the D-50's play screen (HOME held: issues #23, #26); bank 1 the internal memory, the
                                                   * others cards */
         uint32_t pitch = lcd_pitch();
@@ -2126,7 +2238,7 @@ static void draw(void)
         view_name(d50_program_name(p));          /* the FM-1 view (#107): the name large, on one line or two */
     }
     cv_blit(0, VIEW_MID_Y);
-    cv_begin(240, VIEW_LOW_H, C_BLACK);          /* the status (#107): two lines in M, twice the size they had */
+    cv_begin(240, VIEW_LOW_H, UI_BG);          /* the status (#107): two lines in M, twice the size they had */
     {
         char v[12];
         int32_t w;
@@ -2140,7 +2252,7 @@ static void draw(void)
             if (232 - w >= end)
                 view_item(232 - w, 2, "CPU", v, 1);
             else
-                cv_text(232 - (int32_t)text_w(&FONT_M, v), 2, &FONT_M, v, C_WHITE);
+                cv_text(232 - (int32_t)text_w(&FONT_M, v), 2, &FONT_M, v, UI_TEXT);
         }
         v[0] = set.octave < 0 ? '-' : set.octave > 0 ? '+' : 0;
         v[1] = 0;
@@ -2156,7 +2268,7 @@ static void draw(void)
 void app_ui_init(void)
 {
     touch_on(1);                                 /* velocity: the keys' readings on */
-    lcd_fill(0, 0, 240, 240, C_BLACK);
+    lcd_fill(0, 0, 240, 240, UI_BG);
     ui.boot_until = (plat_ms() + BOOT_MS) | 1u;  /* (| 1: never 0, which means gone) */
     ui.redraw = 1;
 }
@@ -2196,6 +2308,7 @@ void app_frame(void)
             ui.msg_until = now + 2500u;
         }
     }
+    clock_poll();                                /* the CLOCK page's syncs (d50_sync) */
     d50_handshake_poll(now);                     /* (an ACK that never came in: the dump goes on after 200 ms) */
     int_poll(now);                               /* the internal memory kept in the flash (#22) */
     while (plat_sysex_room() >= D50_SYSEX_REPLY_MAX) {   /* an RQ1's answer, a DT1 at a time as the computer reads */

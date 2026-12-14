@@ -69,7 +69,7 @@ K4 bottom right, each with a bar for where it is in its range), and the patch an
 | LFO | Rate, Delay (LFO-1), Pitch Depth (P-Mod LFO depth), Filter Depth (the TVF's LFO depth) |
 | FX | 1 REVERB: Type (its name shows while it turns), Level, Balance, Output Mode. 2 CHORUS: Type, Rate, Depth, Balance. 3 EQ: Low Freq, Low Gain, High Freq, High Gain. 4 EQ Q: High Q |
 | SEQ | CHASE: Mode, Level, Time, Chase on or off |
-| GLO | 1 SETUP: Output, Voices, Velocity Curve, Store. 2 MIDI: Channel, Omni, Control, Local. 3 MIDI 2: Separate, Upper Ch, Lower Ch. 4 TUNE: Master Tune, Key Transpose. 5 DATA TRANSFER |
+| GLO | 1 SETUP: Output, Voices, Velocity Curve, Store. 2 MIDI: Channel, Omni, Control, Local. 3 MIDI 2: Separate, Upper Ch, Lower Ch. 4 CLOCK: Source, BPM, Chase Sync, Delay Sync. 5 TUNE: Master Tune, Key Transpose. 6 DATA TRANSFER |
 | SAVE | Saves the patch, bank, octave, the LCD view, the MIDI settings, Master Tune and Key Transpose and the SETUP page; and bank 1, when SysEx changed it and it is not yet saved (below). Held 2 s: WRITE (below) |
 
 A button pressed again steps to its next page, and after the last back to the first. A knob on a partial's or a tone's page moves
@@ -79,6 +79,13 @@ D-50's own: they last until another patch is chosen, SysEx reads them back, and 
 
 **Separate** (GLO, MIDI 2) is the FM-1's own: on, every patch plays as the D-50's SEP key mode (SEP-S for a solo patch), the Upper on
 Upper Ch and the Lower on Lower Ch (the FM-1's keys play the Lower; the same channel for both plays both); off (the default), both tones on the basic channel as the patch has them.
+Kept with SAVE.
+
+**Clock** (GLO, CLOCK) is the FM-1's own, the D-50 has no MIDI sync. Source INT plays at BPM (40 to 240, 120 at first); EXT follows MIDI
+clock (24 a quarter note) and goes back to BPM when the clock has stopped for a second. Chase Sync (OFF, 1/4, 1/8, 1/8T, 1/16, 1/16T) sets
+Chase Play's step to the division in place of the patch's Chase Time (the CHASE page's Time shows and changes the division then; 32 ms to
+4.1 s). Delay Sync sets the echo of the delay reverb types (11 to 14, 20 to 24, 28 to 30: Single Delay, Cross Delay, Delay, Slap Back) to the division, as far
+as the delay line reaches, about 380 ms (longer divisions stop there). The preset browser shows the tempo at the right (INT 120, EXT 128).
 Kept with SAVE.
 
 **Output** (GLO, SETUP) is the FM-1's own: **MIXED** (the default) plays both tones on both outputs in output modes 2 to 4, where the
@@ -188,7 +195,7 @@ Where the FM-1 differs from a D-50 (docs/D50-FIRMWARE.md):
 - It has no card memory in SysEx: the D-50's card items of the Data Transfer menu have no counterpart, and the FM-1's other banks (C) are not reachable by address. `02 00 00` is the bank that is chosen.
 - It starts a dump itself from the Data Transfer page (below), as the D-50 does from its menu; a computer may also ask for one (RQ1, RQD) at any time.
 
-**Data Transfer** (GLO, the fifth page; K1 the item, SAVE starts it), the D-50's own menu for a librarian that waits for the synth to begin, as D50 Librarian's download does. K1 chooses the item, SAVE starts it (as the D-50's Enter; on this page SAVE does not save the settings), and leaving the page (EDIT, SEL) ends a transfer under way. The items are the D-50's, of the whole internal memory (`02 00 00`: the bank in RAM, with the reverb data once a dump brought them):
+**Data Transfer** (GLO, the sixth page; K1 the item, SAVE starts it), the D-50's own menu for a librarian that waits for the synth to begin, as D50 Librarian's download does. K1 chooses the item, SAVE starts it (as the D-50's Enter; on this page SAVE does not save the settings), and leaving the page (EDIT, SEL) ends a transfer under way. The items are the D-50's, of the whole internal memory (`02 00 00`: the bank in RAM, with the reverb data once a dump brought them):
 
 | Item | What the FM-1 sends |
 | --- | --- |

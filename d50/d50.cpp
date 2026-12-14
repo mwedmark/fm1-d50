@@ -180,6 +180,8 @@ void chase_clear();
 
 alignas(8) unsigned char patch_memory[sizeof(d5::Patch)] D50_POOL;
 d5::Patch *patch;
+volatile uint32_t delay_sync_cms;                // the delay types' echo, hundredths of a ms (0: the type's own)
+uint32_t delay_sync_done = 0xFFFFFFFFU;          // the value the reverb has (another one: set_reverb_sync); a new engine takes it again
 const int16_t *pcm;
 volatile unsigned ready;
 
@@ -353,6 +355,7 @@ extern "C" int d50_bind_flash(void)
     if (!bank_patches) return 0;                 // samples without a bank: nothing to play (the image has no room for built-in presets)
     if (program_now >= d50_programs()) program_now = 0;
     patch = new (patch_memory) d5::Patch();
+    delay_sync_done = 0xFFFFFFFFU;               // (the new engine's reverb takes the Delay sync again: d50_render)
 #if FM1B_SPLIT
     split.begin = &split_begin;
     split.wait = &split_wait;
@@ -745,6 +748,7 @@ ChaseNote chase_notes[kChaseNotes];
 uint32_t chase_clock;                            // samples rendered
 
 const ChaseSpec &chase_now() { return chase_spec[spec_done & 1U]; }
+volatile uint32_t chase_sync;                    // d50_sync: the step in samples from the tempo, 0 the patch's Chase Time
 bool chase_applies()
 {
     if (!ctl.chase) return false;
@@ -753,6 +757,8 @@ bool chase_applies()
 }
 uint32_t chase_interval()
 {
+    const uint32_t synced = chase_sync;
+    if (synced) return synced;
     const unsigned t = chase_now().time > 100 ? 100U : chase_now().time;
     const float ticks = 1024.0f / static_cast<float>(104U - t);
     return static_cast<uint32_t>(ticks * kChaseTick * static_cast<float>(D50_RATE)) + 1U;
@@ -1346,9 +1352,21 @@ extern "C" void d50_program(unsigned program)
     build_program(program);
 }
 
+// The CLOCK page's syncs (d50.h d50_sync): the main loop's values, taken by the audio interrupt
+extern "C" void d50_sync(unsigned chase_samples, unsigned delay_cms)
+{
+    const uint32_t lo = D50_RATE / 32U, hi = D50_RATE * 41U / 10U;   // (32 ms .. 4.1 s, the patch's slowest Chase Time)
+    chase_sync = chase_samples == 0U ? 0U : chase_samples < lo ? lo : chase_samples > hi ? hi : chase_samples;
+    delay_sync_cms = delay_cms;
+}
+
 extern "C" void d50_render(int32_t *out, unsigned n)
 {
     if (!ready) return;
+    if (delay_sync_cms != delay_sync_done) {
+        delay_sync_done = delay_sync_cms;
+        patch->set_reverb_sync(static_cast<float>(delay_sync_done) * 0.01f);
+    }
 #if FM1_D50_PROF
     const uint32_t render_t0 = D50_T4;
 #endif

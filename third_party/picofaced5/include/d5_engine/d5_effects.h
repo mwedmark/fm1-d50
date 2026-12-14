@@ -607,6 +607,7 @@ class Reverb {
 public:
     void configure(const ReverbSpec& spec, float) { spec_ = spec; }
     void set_balance(float b) { spec_.balance = b; }
+    void set_sync(float) {}
     void note_activity() {}
     void process(float, float xl, float xr, float& l, float& r) { l = xl; r = xr; }
 private:
@@ -691,6 +692,7 @@ public:
             // at(1) is the word just written: a 0 ms tap is the direct copy
             tap_l_ = static_cast<int>(t.tap_l_ms * 0.001f * sr) + 1;
             tap_r_ = static_cast<int>(t.tap_r_ms * 0.001f * sr) + 1;
+            const bool sync = sync_ms_ > 0.0f;   // fm1-d50: Delay sync (set_sync): the lines as long as the memory allows, the taps from it
             tap_fb_ = t.fb;
             cross_ = t.cross;
             cross_r_ = 0.0f;
@@ -698,7 +700,7 @@ public:
                 // two lines, one a side, each as long as its delay: the left in the first segment, the right in the second
                 tap_r_ = static_cast<int>((t.tap_r_ms > 0.0f ? t.tap_r_ms : t.tap_l_ms) * 0.001f * sr) + 1;
 #ifdef D5_REVERB_EXTERNAL_POOL
-                int nl = tap_l_ + 2, nr = tap_r_ + 2;
+                int nl = sync ? seg_n_[0] : tap_l_ + 2, nr = sync ? seg_n_[1] : tap_r_ + 2;
                 if (nl > seg_n_[0]) nl = seg_n_[0];
                 if (nr > seg_n_[1]) nr = seg_n_[1];
                 if (tap_l_ >= nl) tap_l_ = nl - 1;
@@ -711,11 +713,12 @@ public:
 #endif
                 tap_line_.clear();
                 tap_line2_.clear();
+                if (sync) sync_taps();
                 return;
             }
 #ifdef D5_REVERB_EXTERNAL_POOL
             // fm1-d50: only as long as the farthest tap needs (10 817 words for 338 ms at 32 kHz), which fits the first segment
-            int need = (tap_l_ > tap_r_ ? tap_l_ : tap_r_) + 2;
+            int need = sync ? seg_n_[0] : (tap_l_ > tap_r_ ? tap_l_ : tap_r_) + 2;
             if (need > seg_n_[0]) need = seg_n_[0];
             if (tap_l_ >= need) tap_l_ = need - 1;
             if (tap_r_ >= need) tap_r_ = need - 1;
@@ -724,7 +727,24 @@ public:
             tap_line_.bind(pool_, 16200);
 #endif
             tap_line_.clear();
+            if (sync) sync_taps();
         }
+    }
+
+    // fm1-d50: Delay sync (the FM-1's CLOCK page): the delay types' echo (the left tap; both lines of a cross delay) at ms, as far as the
+    // line reaches (about 359 ms, a cross delay's 287 ms, at 32 kHz); 0 the type's own. Turning it on or off rebinds the lines (configure
+    // empties them, as a type change does); a new time while it is on only moves the taps.
+    void set_sync(float ms) {
+        const bool was = sync_ms_ > 0.0f;
+        sync_ms_ = ms > 0.0f ? ms : 0.0f;
+        if (mode_ < 3) return;
+        if (was != (sync_ms_ > 0.0f)) configure(spec_, sr_);
+        else if (was) sync_taps();
+    }
+    void sync_taps() {
+        const int n = static_cast<int>(sync_ms_ * 0.001f * sr_) + 1;
+        if (tap_line_.size_ >= 2) tap_l_ = n < tap_line_.size_ - 1 ? n : tap_line_.size_ - 1;
+        if (cross_ && tap_line2_.size_ >= 2) tap_r_ = n < tap_line2_.size_ - 1 ? n : tap_line2_.size_ - 1;
     }
 
 #ifdef D5_REVERB_EXTERNAL_POOL
@@ -966,6 +986,7 @@ private:
     float cross_r_ = 0.0f;              // the right line's last echo, fed back to the left
     int tap_entr_ = 0, tap_ol_[3] = {0, 0, 0}, tap_or_[3] = {0, 0, 0};
     int tap_l_ = 0, tap_r_ = 0;
+    float sync_ms_ = 0.0f;              // fm1-d50: set_sync's echo, 0 the type's own
     float tap_fb_ = 0.0f;
     float echo_ = 1.0f;
     float pol_r_ = 1.0f;

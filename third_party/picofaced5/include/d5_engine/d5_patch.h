@@ -865,6 +865,8 @@ public:
         reverb_.configure(spec_.reverb, sr_);
     }
     int reverb_type() const { return spec_.reverb.type; }
+    // fm1-d50: the delay types' echo at ms, 0 the type's own (Reverb::set_sync; the FM-1's Delay sync)
+    void set_reverb_sync(float ms) { reverb_.set_sync(ms); }
     // Chorus and EQ are per TONE on the real machine; the panel here edits
     // both at once and reads the upper tone back, the same simplification
     // the balance has always used.
