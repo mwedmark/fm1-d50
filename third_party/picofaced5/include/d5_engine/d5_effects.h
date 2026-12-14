@@ -197,42 +197,44 @@ struct ChorusType {
     int loop_tap;        // ... from this tap (>= 0)
     float am_off;        // < 0: no tremolo; else the tremolo's rate law like rate_off
     float am_m0, am_md;  // tremolo: the wet's gain 1 +- (am_m0 + am_md * panel depth, at most 1)
+    float d_off;         // the sweep's depth law: still up to this panel depth, then the tap's swing x d_gain per 100 steps
+    float d_gain;
 };
 
 inline constexpr ChorusType kChorusTypes[8] = {
     // 1  Chorus 1: -0.60 at 15.5 ms (still) and +0.73 at 31 ms on a triangle, the right side the mirror image half a turn
     //    behind; the swing by kChorus1Swing
     {4, {{15.5f, 0.0f, -0.60f, 0, 0}, {31.0f, -1.0f, 0.73f, 0, 0}, {15.5f, 0.0f, -0.60f, 1, 0}, {31.0f, -1.0f, 0.73f, 1, 1}},
-     46.0f, true, 0.0f, 0.0f, 0.0f, -1, -1.0f, 0.0f, 0.0f},
+     46.0f, true, 0.0f, 0.0f, 0.0f, -1, -1.0f, 0.0f, 0.0f, 0.0f, 1.0f},
     // 2  Chorus 2: left -0.29 at 19.5 (still) and -0.58 at 29.0 on a triangle; right -0.57 at 27.5 (the counter-sweep) and
     //    -0.29 at 28.5; the right tap feeds back at 0.47 (echoes at 2 x 27.5 and 19.5 + 27.5). The tap tracks swing +-1.0 ms at
     //    depth 50; +-1.3 / 1.1 here meet the wet's pitch wobble (VST 147 / 79 cents at rate 75, 222 / 119 at 100)
-    {4, {{19.5f, 0.0f, -0.29f, 0, 0}, {29.0f, 2.6f, -0.58f, 0, 0}, {27.5f, 2.2f, -0.57f, 1, 1}, {28.5f, 0.0f, -0.29f, 1, 0}},
-     23.0f, true, 0.0f, 0.47f, 0.0f, 2, -1.0f, 0.0f, 0.0f},
+    {4, {{19.5f, 0.0f, -0.29f, 0, 0}, {29.0f, 2.6f, -0.58f, 0, 0}, {27.5f, 2.9f, -0.57f, 1, 1}, {28.5f, 0.0f, -0.29f, 1, 0}},
+     23.0f, true, 0.0f, 0.47f, 0.0f, 2, -1.0f, 0.0f, 0.0f, 39.0f, 3.3f},
     // 3  Flanger 1: -0.70 at 2.0 (+-3.1 ms at depth 50, a triangle, not nearer than 0.7) and -0.57 still beside it (left 2.5,
     //    right 3.5), the line fed back from 3.5 ms at 0.5
     {4, {{2.0f, 6.2f, -0.78f, 0, 0}, {2.5f, 0.0f, -0.63f, 0, 0}, {2.0f, 6.2f, -0.80f, 1, 1}, {3.5f, 0.0f, -0.62f, 1, 0}},
-     46.0f, true, 0.7f, 0.5f, 3.5f, -1, -1.0f, 0.0f, 0.0f},
+     46.0f, true, 0.7f, 0.5f, 3.5f, -1, -1.0f, 0.0f, 0.0f, 36.0f, 2.6f},
     // 4  Flanger 2: -0.87 at 5.0 left / 6.0 right (a triangle, not nearer than 1.0; +-2.0 ms at depth 50 meets the VST's pitch
     //    wobble, 169 cents at rate 75, 274 at 100) and -0.42 still at 2.5 / 3.5, the line fed back from 6.05 ms at 0.45
     {4, {{5.0f, 4.0f, -1.09f, 0, 0}, {2.5f, 0.0f, -0.53f, 0, 0}, {6.0f, 4.0f, -1.09f, 1, 1}, {3.5f, 0.0f, -0.51f, 1, 0}},
-     41.0f, true, 1.0f, 0.45f, 6.05f, -1, -1.0f, 0.0f, 0.0f},
+     41.0f, true, 1.0f, 0.45f, 6.05f, -1, -1.0f, 0.0f, 0.0f, 37.0f, 4.3f},
     // 5  Feedback Chorus: one tap a side, -0.75 at 9.55 left and -0.86 at 2.0 right, +-0.25 ms sine at depth 50 in counter-
     //    sweep (pitch tracks -1.00); no echo above -30 dB at depth 0
     {2, {{9.55f, 0.5f, -0.93f, 0, 0}, {2.0f, 0.5f, -0.95f, 1, 1}, {}, {}},
-     25.0f, false, 0.0f, 0.0f, 0.0f, -1, -1.0f, 0.0f, 0.0f},
+     25.0f, false, 0.0f, 0.0f, 0.0f, -1, -1.0f, 0.0f, 0.0f, 47.0f, 19.8f},
     // 6  Tremolo: the dry inverted 0.5 ms late, no sweep; counter-phased tremolo at 0.0985 Hz a step above 21, the gain
     //    1 +- 0.38 at depth 0 (6.9 dB p2p), 0.74 at 50 (17 dB), near 1 from 75
     {2, {{0.5f, 0.0f, -1.0f, 0, 0}, {0.5f, 0.0f, -1.0f, 1, 0}, {}, {}},
-     46.0f, false, 0.0f, 0.0f, 0.0f, -1, 21.0f, 0.38f, 0.72f},
+     46.0f, false, 0.0f, 0.0f, 0.0f, -1, 21.0f, 0.38f, 0.72f, 0.0f, 1.0f},
     // 7  Chorus Tremolo: -0.87 at 15.5 (+-0.67 ms sine at depth 50: 34 cents at rate 75, counter-sweep right, rate above 45)
     //    and -0.28 at 0.5;
     //    tremolo above 20, 5 dB p2p at depth 0, 11 at 50, 20 at 75
     {4, {{15.5f, 1.35f, -0.87f, 0, 0}, {0.5f, 0.0f, -0.28f, 0, 0}, {15.5f, 1.35f, -0.82f, 1, 1}, {0.5f, 0.0f, -0.28f, 1, 0}},
-     45.0f, false, 0.0f, 0.0f, 0.0f, -1, 20.0f, 0.27f, 0.6f},
+     36.0f, false, 0.0f, 0.0f, 0.0f, -1, 20.0f, 0.27f, 0.6f, 47.0f, 8.0f},
     // 8  Dimension: one tap, -0.87 at 3.5 ms, +-0.5 ms sine at depth 50 (pitch 30 cents at 2.8 Hz), right in counter-sweep
     {2, {{3.5f, 1.0f, -1.0f, 0, 0}, {3.5f, 1.0f, -1.0f, 1, 1}, {}, {}},
-     46.0f, false, 0.0f, 0.0f, 0.0f, -1, -1.0f, 0.0f, 0.0f},
+     46.0f, false, 0.0f, 0.0f, 0.0f, -1, -1.0f, 0.0f, 0.0f, 48.0f, 13.0f},
 };
 
 // fm1-d50: Chorus 1's swing (+- ms) at panel depth 0, 12.5, 25 .. 100, interpolated. The VST: still up to about 12 (no pitch
@@ -309,7 +311,13 @@ public:
                 const float x8 = d * 8.0f;
                 const int i = x8 >= 7.0f ? 7 : static_cast<int>(x8);
                 const float table = kChorus1Swing[i] + (kChorus1Swing[i + 1] - kChorus1Swing[i]) * (x8 - static_cast<float>(i));
-                for (int k = 0; k < t.taps; ++k) sw_ms_[k] = t.tap[k].swing < 0.0f ? table : t.tap[k].swing * d;
+                // fm1-d50: types 2-5, 7, 8 sweep nothing up to a per-type depth (the ROM's offset at 0xB966, VC-1 and VST alike),
+                // then grow linearly per step; a sweep wider than its tap's distance to the floor rides up from the floor.
+                const float dd = t.d_off > 0.0f ? t.d_gain * 0.01f * (d * 100.0f > t.d_off ? d * 100.0f - t.d_off : 0.0f) : d;
+                for (int k = 0; k < t.taps; ++k) {
+                    sw_ms_[k] = t.tap[k].swing < 0.0f ? table : t.tap[k].swing * dd;
+                    ctr_ms_[k] = sw_ms_[k] > t.tap[k].ms - t.min_ms ? t.min_ms + sw_ms_[k] : t.tap[k].ms;
+                }
                 am_m_ = t.am_m0 + t.am_md * d;
                 if (am_m_ > 1.0f) am_m_ = 1.0f;
             }
@@ -319,7 +327,7 @@ public:
             const float lfo1 = t.tri ? tri(ahead + 0.5f) : fast_sin(ahead + 0.5f);
             for (int k = 0; k < t.taps; ++k) {
                 const ChorusTap& c = t.tap[k];
-                float ms = c.ms + sw_ms_[k] * (c.turn ? lfo1 : lfo0);
+                float ms = ctr_ms_[k] + sw_ms_[k] * (c.turn ? lfo1 : lfo0);
                 if (ms < t.min_ms) ms = t.min_ms;
                 const float at = ms * ms_sr;
                 if (!primed_) dl_[k] = at;
@@ -418,7 +426,7 @@ private:
     bool primed_ = false;
     int stride_ = 0, tstride_ = 0;
     float sq_ = 0.0f, am_m_ = 0.0f;
-    float sw_d_ = -1.0f, sw_ms_[4] = {0, 0, 0, 0};
+    float sw_d_ = -1.0f, sw_ms_[4] = {0, 0, 0, 0}, ctr_ms_[4] = {0, 0, 0, 0};
     int sw_t_ = -1;
     float dl_[4] = {0, 0, 0, 0}, step_[4] = {0, 0, 0, 0};
     ChorusSpec spec_{};
