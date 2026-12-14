@@ -490,36 +490,37 @@ struct ReverbType {
                             // reflection a side at er_l_ms / er_r_ms, echo times the send
     float er_l_ms = 0.0f;
     float er_r_ms = 0.0f;
+    float fade_db = 0.0f;   // fm1-d50: gates and reverse gates, the wet's fall in dB per 100 ms once the gate closes (VST); 0: the 5 ms cut
 };
 
 inline constexpr ReverbType kReverbTypes[32] = {
-    {1, 1, 1.23f, 0, 0, 0.0f, 0.0f, 0.0f, 0.3550f, 1.0f, 1.0f, false, 0.0f, 1.0f, 12.0f, 0.70f}, //  1 Small Hall   (VST late tail 1.6 s)
-    {1, 6, 0.85f, 0, 0, 0.0f, 0.0f, 0.0f, 0.4680f, 1.0f, 1.0f, false, 0.0f, 1.0f, 7.0f, 1.00f}, //  2 Medium Hall  (VST late tail 2.9 s)
-    {1, 5, 0.89f, 0, 0, 0.0f, 0.0f, 0.0f, 0.4830f, 1.0f, 1.0f, false, 0.0f, 1.0f, 7.0f, 0.91f}, //  3 Large Hall   (VST late tail 3.2 s)
+    {1, 1, 1.23f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4069f, 1.00f, 1.00f, false, 0.00f, 1.00f, 12.00f, 0.79f, false, 0.00f, 0.00f, 0.00f}, //  1 Small Hall   (VST late tail 1.6 s)
+    {1, 6, 1.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4637f, 1.00f, 1.00f, false, 0.00f, 1.00f, 7.00f, 0.74f, false, 0.00f, 0.00f, 0.00f}, //  2 Medium Hall  (VST late tail 2.9 s)
+    {1, 5, 0.91f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4730f, 1.00f, 1.00f, false, 0.00f, 1.00f, 7.00f, 0.87f, false, 0.00f, 0.00f, 0.00f}, //  3 Large Hall   (VST late tail 3.2 s)
     {1, 5, 0.95f, 0, 0, 0.0f, 0.0f, 0.0f, 0.5620f, 1.0f, 1.0f, false, 0.0f, 1.0f, 12.0f, 0.69f}, //  4 Chapel       (VST late tail 6.4 s)
-    {0, 0, 0.76f, 0, 0, 0.0f, 0.0f, 0.0f, 0.1200f, 1.0f, 1.0f, false, 0.0f, 1.0f, 1.0f, 2.67f}, //  5 Box
-    {2, 2, 0.56f, 0, 0, 0.0f, 0.0f, 0.0f, 0.3800f, 1.0f, 1.0f, false, 0.0f, 1.0f, 7.0f, 3.30f}, //  6 Small Metal Room (plate ring)
-    {0, 1, 0.79f, 0, 0, 0.0f, 0.0f, 0.0f, 0.0000f, 1.0f, 1.0f, false, 0.0f, 1.0f, 12.0f, 1.85f}, //  7 Small Room   (T60 0.9)
-    {0, 3, 1.00f, 0, 0, 0.0f, 0.0f, 0.0f, 0.3000f, 1.0f, 1.0f, false, 0.0f, 1.0f, 12.0f, 0.80f}, //  8 Medium Room  (VST: under the 55 dB/s source; 1.0 s)
-    {1, 2, 1.15f, 0, 0, 0.0f, 0.0f, 0.0f, 0.4000f, 1.0f, 1.0f, false, 0.0f, 1.0f, 7.0f, 0.81f}, //  9 Medium Large Room (VST late tail 2.0 s)
-    {0, 3, 0.92f, 0, 0, 0.0f, 0.0f, 0.0f, 0.4450f, 1.0f, 1.0f, false, 0.0f, 1.0f, 7.0f, 0.46f}, // 10 Large Room (VST late tail 2.1 s; L/R correlation 0.00 with settled parameters)
+    {0, 0, 0.40f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.0929f, 1.00f, 1.00f, false, 0.00f, 1.00f, 3.00f, 4.00f, false, 0.00f, 0.00f, 0.00f}, //  5 Box
+    {2, 2, 0.38f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4043f, 1.00f, 1.00f, false, 0.00f, 1.00f, 7.00f, 4.00f, false, 0.00f, 0.00f, 0.00f}, //  6 Small Metal Room (plate ring)
+    {0, 1, 0.34f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.3513f, 1.00f, 1.00f, false, 0.00f, 1.00f, 12.00f, 4.00f, false, 0.00f, 0.00f, 0.00f}, //  7 Small Room   (T60 0.9)
+    {0, 3, 0.86f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.3021f, 1.00f, 1.00f, false, 0.00f, 1.00f, 14.00f, 1.54f, false, 0.00f, 0.00f, 0.00f}, //  8 Medium Room  (VST: under the 55 dB/s source; 1.0 s)
+    {1, 2, 0.77f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4019f, 1.00f, 1.00f, false, 0.00f, 1.00f, 7.00f, 1.35f, false, 0.00f, 0.00f, 0.00f}, //  9 Medium Large Room (VST late tail 2.0 s)
+    {0, 3, 1.25f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4617f, 1.00f, 1.00f, false, 0.00f, 1.00f, 7.00f, 0.20f, false, 0.00f, 0.00f, 0.00f}, // 10 Large Room (VST late tail 2.1 s; L/R correlation 0.00 with settled parameters)
     {3, 0, 1.00f, 113.7f, 112.6f, 0.00f, 0.0f, 0.0f, 0.0000f, 1.00f}, // 11 Single Delay (VST: left 113.7, right 112.6, no repeat)
     {3, 0, 1.00f, 179.9f, 180.1f, 0.09f, 0.0f, 0.0f, 0.0000f, 0.30f, 1.0f, true}, // 12 Cross Delay (VST: R 180.1, L 360.0 x0.30, R 540 x0.09)
     {3, 0, 1.00f, 225.0f, 225.1f, 0.13f, 0.0f, 0.0f, 0.0000f, 0.36f, 1.0f, true}, // 13 Cross Delay (VST: R 225.1, L 450.1 x0.36, R 675 x0.13)
     {3, 0, 1.00f, 297.0f, 148.6f, 0.19f, 0.0f, 0.0f, 0.0000f, 0.75f, 1.0f, true}, // 14 Cross Delay (VST: R 148.6, L 445.6 x0.75, R 594 x0.19)
-    {1, 3, 1.05f, 0, 0, 0.0f, 200.0f, 0.0f, 0.0000f, 1.0f, 1.0f, false, 0.0f, 1.0f, 22.0f}, // 15 Short Gate (200 ms)
-    {1, 3, 1.05f,   0,   0, 0.0f, 480.0f,   0.0f, 0.0000f}, // 16 Long Gate (480 ms)
-    {1, 5, 0.89f, 0, 0, 0.0f, 0.0f, 0.0f, 0.5000f, 1.0f, 1.0f, false, 0.0f, 0.85f, 22.0f, 0.95f}, // 17 Bright Hall (2.7 s, easier damping x0.85)
-    {1, 6, 0.80f, 0, 0, 0.0f, 0.0f, 0.0f, 0.4600f, 1.0f, 1.0f, false, 0.0f, 1.25f, 1.0f, 0.84f}, // 18 Large Cave (dark: loop damping x1.25, T60 4.4; fb < 0.53 or it rings)
-    {2, 5, 0.77f,   0,   0, 0.0f,   0.0f,   0.0f, 0.0000f}, // 19 Steel Pan (plate, metallic)
+    {1, 6, 2.83f, 0, 0, 0.0f, 150.0f, 0.0f, 0.0000f, 1.0f, 1.0f, false, 0.0f, 1.0f, 22.0f, 1.0f, false, 0.0f, 0.0f, 35.0f}, // 15 Short Gate (VST: flat to 170 ms, then 35 dB / 100 ms)
+    {1, 6, 1.81f, 0, 0, 0.0f, 360.0f, 0.0f, 0.0000f, 1.0f, 1.0f, false, 0.0f, 1.0f, 45.0f, 1.0f, false, 0.0f, 0.0f, 17.5f}, // 16 Long Gate (VST: flat to 400 ms, then 17.5 dB / 100 ms)
+    {1, 5, 0.78f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.5760f, 1.00f, 1.00f, false, 0.00f, 0.85f, 22.00f, 0.71f, false, 0.00f, 0.00f, 0.00f}, // 17 Bright Hall (2.7 s, easier damping x0.85)
+    {1, 6, 0.52f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4218f, 1.00f, 1.00f, false, 0.00f, 1.25f, 3.00f, 1.73f, false, 0.00f, 0.00f, 0.00f}, // 18 Large Cave (dark: loop damping x1.25, T60 4.4; fb < 0.53 or it rings)
+    {2, 5, 0.48f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4923f, 1.00f, 1.00f, false, 0.00f, 1.00f, -1.00f, 4.00f, false, 0.00f, 0.00f, 0.00f}, // 19 Steel Pan (plate, metallic)
     {3, 0, 1.00f, 248.0f, 12.3f, 0.50f, 0.0f, 0.0f, 0.0000f, 0.50f}, // 20 Delay (VST: L 248.5 x0.5 and repeats x0.5; R 12.3 x1 then the same)
     {3, 0, 1.00f, 343.2f, 337.6f, 0.31f, 0.0f, 0.0f, 0.0000f, 1.00f}, // 21 Delay (VST: L 343.2, R 337.6, repeats x0.31)
     {3, 0, 1.00f, 157.5f, 156.6f, 0.13f, 0.0f, 0.0f, 0.0000f, 0.36f, 1.0f, true}, // 22 Cross Delay (VST: R 156.6, L 314.1 x0.36, R 472 x0.13)
     {3, 0, 1.00f, 253.1f, 253.2f, 0.19f, 0.0f, 0.0f, 0.0000f, 0.44f, 1.0f, true}, // 23 Cross Delay (VST: R 253.2, L 506.3 x0.44, R 760 x0.19)
     {3, 0, 1.00f, 137.2f, 274.6f, 0.42f, 0.0f, 0.0f, 0.0000f, 0.89f, 1.0f, true}, // 24 Cross Delay (VST: R 274.6, L 411.8 x0.89, R 686 x0.42)
-    {1, 4, 0.98f,   0,   0, 0.0f, 300.0f,   0.0f, 0.0000f}, // 25 Gate Reverb
-    {1, 4, 0.98f,   0,   0, 0.0f,   0.0f, 360.0f, 0.0000f}, // 26 Reverse Gate (360 ms)
-    {1, 4, 0.98f,   0,   0, 0.0f,   0.0f, 480.0f, 0.0000f}, // 27 Reverse Gate (480 ms)
+    {1, 6, 2.12f, 0, 0, 0.0f, 260.0f, 0.0f, 0.0000f, 1.0f, 1.0f, false, 0.0f, 1.0f, 37.0f, 1.0f, false, 0.0f, 0.0f, 27.0f}, // 25 Gate Reverb (VST: flat to 300 ms, then 27 dB / 100 ms)
+    {1, 6, 2.03f, 0, 0, 0.0f, 0.0f, 320.0f, 0.0000f, 1.0f, 1.0f, false, 0.0f, 1.0f, 22.0f, 1.0f, false, 0.0f, 0.0f, 17.0f}, // 26 Reverse Gate (VST: -38 dB to 0 over 320 ms, then 17 dB / 100 ms)
+    {1, 6, 2.46f, 0, 0, 0.0f, 0.0f, 400.0f, 0.0000f, 1.0f, 1.0f, false, 0.0f, 1.0f, 22.0f, 1.0f, false, 0.0f, 0.0f, 17.0f}, // 27 Reverse Gate (VST: -38 dB to 0 over 400 ms, then 17 dB / 100 ms)
     // 28-30 Slap Back (fm1-d50, VST: no single echo but a diffuse cluster that starts 170 / 160 / 150 ms after the note, peaks 50 /
     // 20 / 50 ms later and falls 20 / 11 / 4 dB per 100 ms, L/R correlation 0.00, its energy within 2 dB of the dry's; one or two
     // reflections 6..28 ms first, 6..15 dB under the cluster's peak)
@@ -527,7 +528,7 @@ inline constexpr ReverbType kReverbTypes[32] = {
     {3, 0, 0.64f, 160,   0, 0.66f,  0.0f,   0.0f, 0.0000f,  0.27f, 1.0f, false, 0.0f, 1.0f, -1.0f, 1.0f, true,  7.1f,  6.3f}, // 29 Slap Back (mid)
     {3, 0, 0.50f, 150,   0, 0.84f,  0.0f,   0.0f, 0.0000f,  0.38f, 1.0f, false, 0.0f, 1.0f, -1.0f, 1.0f, true, 11.8f, 10.5f}, // 30 Slap Back (long)
     {1, 7, 0.65f,   0,   0, 0.0f,   0.0f,   0.0f, 0.0000f}, // 31 Twisted Space (T60 ~14 s)
-    {1, 6, 0.84f,   0,   0, 0.0f,   0.0f,   0.0f, 0.5600f}, // 32 Space (6.2 s)
+    {1, 6, 0.25f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.6200f, 1.00f, 1.00f, false, 0.00f, 1.00f, 21.00f, 2.47f, false, 0.00f, 0.00f, 0.00f}, // 32 Space (6.2 s)
 };
 
 #ifdef D5_REVERB_TABLE_EXPERIMENT
@@ -716,6 +717,11 @@ public:
         gain_ = 0.0f;
         gate_ = static_cast<int>(t.gate_ms * 0.001f * sr);
         reverse_ = static_cast<int>(t.reverse_ms * 0.001f * sr);
+        // fm1-d50: the gates' fall after the hold, and the reverse gates' rise (-38 dB to unity in dB steps over the window)
+        fade_k_ = t.fade_db > 0.0f ? std::pow(10.0f, -t.fade_db / 20.0f / (0.1f * sr)) : 0.0f;
+        rise_k_ = reverse_ > 0 ? std::pow(10.0f, 1.9f / static_cast<float>(reverse_)) : 1.0f;
+        peak_ = 0.0f;
+        rev_g_ = 0.0f;
 #ifdef D5_REVERB_ALT
         alt_ok_ = t.mode < 3 && gate_ == 0 && reverse_ == 0;
 #endif
@@ -1046,25 +1052,42 @@ public:
             // rides through, and the release is cut 480 ms after it sinks
             // under the threshold -- the tone after the key that the VST
             // plays. Threshold and hold are PLAUSIBLE, not measured.
+            // fm1-d50: the hold starts when the send falls 30 dB under its recent peak (a 3 ms follower against a 1 s peak), not
+            // when it reaches -100 dBFS: an impulse into Short Gate kept the wet 440 ms here against the VST's 170 ms flat and
+            // 35 dB / 100 ms fall. After the hold the wet falls at the type's fade_db (the VST's), not in a 5 ms cut. A tone that
+            // swells and releases slowly (Intruder FX) stays within 30 dB of its peak and keeps the gate open, as before.
             const float a = x < 0.0f ? -x : x;
             follow_ = a > follow_ ? a : follow_ * kFollowDecay;
-            if (follow_ > kGateThreshold) {
+            peak_ = follow_ > peak_ ? follow_ : peak_ * kPeakDecay;
+            if (follow_ > kGateThreshold && follow_ > 0.03f * peak_) {
                 hold_ = gate_;
             } else if (hold_ > 0) {
                 --hold_;
             }
             const float step = 1.0f / (sr_ * 0.005f);   // 5 ms ramps
-            const float target = hold_ > 0 ? 1.0f : 0.0f;
-            gain_ += gain_ < target ? (target - gain_ < step ? target - gain_ : step)
-                                    : (gain_ - target < step ? target - gain_ : -step);
+            if (hold_ > 0) {
+                gain_ += 1.0f - gain_ < step ? 1.0f - gain_ : step;
+            } else if (fade_k_ > 0.0f) {
+                gain_ = gain_ < 1e-5f ? 0.0f : gain_ * fade_k_;
+            } else {
+                gain_ -= gain_ < step ? gain_ : step;
+            }
             g = gain_;
         } else if (reverse_ > 0) {
-            const int fade = static_cast<int>(sr_ * 0.005f);
-            g = age_ < reverse_ ? static_cast<float>(age_) / reverse_
-                : (age_ < reverse_ + fade
-                       ? static_cast<float>(reverse_ + fade - age_) / fade
-                       : 0.0f);
-            ++age_;
+            if (fade_k_ > 0.0f) {
+                // fm1-d50: the VST's reverse gate rises from -38 dB to unity evenly in dB over the window, then falls at fade_db
+                if (age_ == 0) rev_g_ = 0.0126f;
+                else if (age_ < reverse_) rev_g_ *= rise_k_;
+                else rev_g_ = rev_g_ < 1e-5f ? 0.0f : rev_g_ * fade_k_;
+                g = rev_g_;
+            } else {
+                const int fade = static_cast<int>(sr_ * 0.005f);
+                g = age_ < reverse_ ? static_cast<float>(age_) / reverse_
+                    : (age_ < reverse_ + fade
+                           ? static_cast<float>(reverse_ + fade - age_) / fade
+                           : 0.0f);
+            }
+            if (age_ < 0x7FFFFFF) ++age_;
         }
 
         // The D-50's crossfade (EPROM page 2, the send rows at 0xB64C with
@@ -1119,10 +1142,12 @@ private:
     int gate_ = 0;
     int reverse_ = 0;
     int age_ = 0;
-    // Gate follower state: rectified send with a 30 ms decay, the hold
+    // Gate follower state: rectified send with a 3 ms decay and its 1 s peak, the hold
     // countdown, and the ramped gain.
     static constexpr float kGateThreshold = 1e-5f;     // -100 dBFS on x: the VST's Long Gate cuts Intruder FX only at -106 dB, i.e. when the input is gone
-    static constexpr float kFollowDecay = 0.99896f;    // exp(-1/(0.03*32000))
+    static constexpr float kFollowDecay = 0.98964f;    // exp(-1/(0.003*32000))
+    static constexpr float kPeakDecay = 0.99997f;      // exp(-1/(1.0*32000))
+    float peak_ = 0.0f, fade_k_ = 0.0f, rise_k_ = 1.0f, rev_g_ = 0.0f;
     float follow_ = 0.0f;
     int hold_ = 0;
     float gain_ = 0.0f;
