@@ -127,6 +127,7 @@ public:
     void configure(const EqSpec& spec, float sr) {
         retune(spec, sr);
         low_.reset();
+        sh_x1_ = sh_y1_ = 0.0f;
         high_.reset();
     }
 
@@ -154,13 +155,32 @@ public:
         makeup_ = std::pow(10.0f, -0.5f * boost / 20.0f);
         // fm1-d50: both bands at 0 dB are exact identities (b == a), so the two biquads are skipped
         flat_ = spec.low_gain_db == 0.0f && spec.high_gain_db == 0.0f;
+        // fm1-d50: the tone's fixed low shelf, there with the EQ flat. Roland's D-50 VST has every tone 2.3 dB down at DC, 1 dB at
+        // 110 Hz and 0.3 at 300 against the engine (synth and PCM partials alike, saw/square notes 24/36, PCM waves 61/76/100 at
+        // note 36: fitted within 0.5 dB from 32 to 570 Hz): a first-order shelf, H(s) = (s + G w) / (s + w), G -2.3 dB, w 2 pi 137 Hz.
+#ifndef D5_TONE_SHELF_DB
+#define D5_TONE_SHELF_DB -2.3f
+#endif
+        {
+            const float G = std::pow(10.0f, D5_TONE_SHELF_DB / 20.0f);
+            const float k = std::tan(kPiE * 137.0f / sr);
+            sh_b0_ = (1.0f + G * k) / (1.0f + k);
+            sh_b1_ = (G * k - 1.0f) / (1.0f + k);
+            sh_a1_ = (k - 1.0f) / (1.0f + k);
+        }
     }
 
-    float D5_HOT(process)(float x) { return flat_ ? x : makeup_ * high_.process(low_.process(x)); }
+    float D5_HOT(process)(float x) {
+        const float y = sh_b0_ * x + sh_b1_ * sh_x1_ - sh_a1_ * sh_y1_;
+        sh_x1_ = x; sh_y1_ = y;
+        return flat_ ? y : makeup_ * high_.process(low_.process(y));
+    }
 
 private:
     float makeup_ = 1.0f;
     bool flat_ = false;
+    static constexpr float kPiE = 3.14159265358979323846f;
+    float sh_b0_ = 1.0f, sh_b1_ = 0.0f, sh_a1_ = 0.0f, sh_x1_ = 0.0f, sh_y1_ = 0.0f;
     D5_INL static int clamp_index(int v, int n) { return v < 0 ? 0 : (v >= n ? n - 1 : v); }
     Biquad low_{};
     Biquad high_{};
