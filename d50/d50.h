@@ -79,6 +79,10 @@ void d50_bend_ch(unsigned part, unsigned value);
  * separate patch or SepCH is OFF (the audio interrupt's, for the channel test). d50_sep: a message on it, as MIDI has it (8x, 9x, Bx, Dx,
  * Ex; the channel is not looked at): notes, the bender, aftertouch, CC 1, 5, 6, 64, 65, 98-101 and 123; nothing else (no volume). */
 unsigned d50_sep_channel(void);
+/* The FM-1's Separate setting (ours): upper 1..16 plays every patch as SEP (SEP-S when it is a solo one), the Upper on that channel and
+ * the Lower on the caller's (d50_note), whatever the patch's key mode and SepCH; 0 (the default) as the patch has it. Main loop; the
+ * caller turns the notes off (d50_panic). */
+void d50_separate(unsigned upper);
 void d50_sep(unsigned status, unsigned d1, unsigned d2);
 /* Channel pressure (aftertouch), 0..127 */
 void d50_pressure(unsigned value);

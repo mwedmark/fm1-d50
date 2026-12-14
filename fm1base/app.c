@@ -17,7 +17,13 @@ typedef struct {
     int8_t vcurve;                       /* the keys' velocity curve, -5 .. +5 (issue #93; the record's padding, so an older one reads 0) */
     int8_t tune_off;                     /* Master Tune 0..100 less 50 (issue #57; 0, 440.0 Hz, in an older record) */
     int8_t transpose;                    /* Key Transpose -12..12 (issue #57; 0 in an older record) */
+    uint8_t sep;                         /* the MIDI 2 page (ours; the record's padding, so an older one reads 0): SEP_ON, and the Upper's
+                                          * channel less 2 (mod 16), so 0 is channel 2 */
+    uint8_t sep_lower;                   /* the Lower's channel less 1 with SEP_ON (0: channel 1) */
 } settings_t;
+#define SEP_ON 0x80u                     /* each tone on its own channel (d50.h d50_separate); off (the default): both on the basic channel */
+#define SEP_UPPER_MASK 0x0Fu
+typedef char settings_size_check[sizeof(settings_t) == 16u ? 1 : -1];   /* (sep and sep_lower are the old record's padding: the size stays) */
 #define SETUP_STORE_SAVE 0x01u           /* the internal memory kept in the flash only with SAVE; 0 (the default): by itself after a dump */
 #define SETUP_VOICES_SHIFT 1u            /* the polyphony cap (issue #8): 16 less each tone's voices at most, so 0 (an older record) is 16 */
 #define SETUP_VOICES_MASK (15u << SETUP_VOICES_SHIFT)
@@ -128,10 +134,14 @@ static void midi_in(void)                    /* audio interrupt: the packets tha
         if (st == 0xF8u || st == 0xFEu)
             continue;
         if (st < 0xF0u) {                        /* the D-50's channel test (0x4B81, #51, #60): the channel less the basic channel is the part */
-            const uint32_t basic = set.midi & MIDI_CHANNEL, sc = d50_sep_channel(), t = st & 0xF0u;
-            if (sc && (st & 0x0Fu) == sc - 1u && t != 0xA0u && t != 0xC0u)
+            const uint32_t own = set.sep & SEP_ON, basic = own ? set.sep_lower : set.midi & MIDI_CHANNEL, sc = d50_sep_channel(),
+                           t = st & 0xF0u;
+            if (sc && (st & 0x0Fu) == sc - 1u && t != 0xA0u && t != 0xC0u) {
                 d50_sep(st, d1, d2);             /* SEP, SEP-S: the patch's SepCH plays the Upper (0x5DB7, #62). As on the D-50 the message also
                                                   * goes through the test below: on the basic channel, or with omni on, it plays the Lower too */
+                if (own)                         /* (the MIDI 2 page's Separate: the Upper's channel plays the Upper only) */
+                    continue;
+            }
             if (set.midi & MIDI_OMNI_OFF) {      /* (omni on: every channel is the basic channel's, part 0) */
                 const uint32_t last = mono_m ? mono_m - 1u : 0u;
                 part = ((st & 0x0Fu) - basic) & 0x0Fu;
@@ -413,6 +423,8 @@ void app_backup_restored(void)
 }
 
 /* ------------------------------------------------------------------ settings --- */
+static uint32_t sep_upper(void) { return ((set.sep & SEP_UPPER_MASK) + 1u) & 15u; }   /* the Upper's channel, 0..15 */
+static void sep_apply(void) { d50_separate(set.sep & SEP_ON ? sep_upper() + 1u : 0u); }
 static void settings_load(void)
 {
     int n;
@@ -436,6 +448,9 @@ static void settings_load(void)
     if (set.transpose < -12 || set.transpose > 12)
         set.transpose = 0;
     d50_device(set.midi & MIDI_CHANNEL);         /* the SysEx device ID: the basic channel's (issue #51) */
+    set.sep &= SEP_ON | SEP_UPPER_MASK;
+    set.sep_lower &= 15u;
+    sep_apply();
 }
 
 static uint32_t lcd_pitch(void)
@@ -711,6 +726,8 @@ static struct {
     uint8_t xfer_item;                           /* the Data Transfer page's item: d50.h D50_XFER_* (K1) */
     uint8_t xfer_on;                             /* a transfer started from the page is under way (d50_transfer) */
     uint32_t boot_until;                         /* the power-on message (#81) until this plat_ms; 0 when it has gone */
+    uint32_t pop_until;                          /* a type's name over the page (reverb, chorus) until this plat_ms; 0 none */
+    uint8_t pop_knob;                            /* the knob whose type the popup names */
 } ui;
 
 /* Master Tune and Key Transpose as SAVE kept them (issue #57). The D-50 keeps both over a power cycle: at start-up 0x233C copies its
@@ -804,14 +821,15 @@ static void transfer_start(void)
 enum { W_NONE, W_PART, W_TONE, W_PATCH, W_SET };          /* where a knob's value is: none, the partials, the tone commons, the patch block,
                                                            * app.c's own (SET_*) */
 enum { S_NUM, S_NUM1, S_CHASE, S_ONOFF, S_CONTROL, S_STORE, S_LF, S_HF, S_HQ, S_GAIN, S_CURVE, S_KEYMODE, S_NOTE, S_OUTPUT, S_TUNE,
-       S_SIGNED, S_XFER, S_XSTATE };                       /* how a value is shown */
+       S_SIGNED, S_XFER, S_XSTATE, S_RTYPE, S_CTYPE };    /* how a value is shown (S_RTYPE, S_CTYPE: the reverb's and the chorus's
+                                                           * type, its name when it fits, and in a popup while the knob turns) */
 enum { SET_OUTPUT, SET_VOICES, SET_VCURVE, SET_STORE, SET_CHANNEL, SET_OMNI, SET_CONTROL, SET_LOCAL, SET_TUNE, SET_TRANSPOSE, SET_XFER,
-       SET_XSTATE, SET_CHASE };
+       SET_XSTATE, SET_CHASE, SET_SEP, SET_SEP_UPPER, SET_SEP_LOWER };
 enum { T_ALL, T_UPPER, T_LOWER, T_TARGETS };               /* SEL's edit target (ui.target) */
 enum { CHIP_TARGET, CHIP_PATCH, CHIP_GLOBAL };             /* the header's chip: the target, or what the page edits */
 enum { G_HOME, G_EDIT, G_ENV, G_LFO, G_FX, G_SEQ, G_GLO };
-enum { P_HOME, P_FILTER, P_TONE, P_FENV, P_AENV, P_LFO, P_REVERB, P_CHORUS, P_EQ, P_EQQ, P_CHASE, P_SETUP, P_MIDI, P_TUNE, P_XFER,
-       P_PAGES };
+enum { P_HOME, P_FILTER, P_TONE, P_FENV, P_AENV, P_LFO, P_REVERB, P_CHORUS, P_EQ, P_EQQ, P_CHASE, P_SETUP, P_MIDI, P_MIDI2, P_TUNE,
+       P_XFER, P_PAGES };
 typedef struct {
     const char *label;
     uint8_t where, byte, n, lo, hi, show;                  /* n: the bytes from byte the step moves together (an envelope's Decay) */
@@ -842,10 +860,10 @@ static const gpage_t pages[P_PAGES] = {
      {{"RATE", W_TONE, 26, 1, 0, 100, S_NUM}, {"DELAY", W_TONE, 27, 1, 0, 100, S_NUM}, {"PITCH DEPTH", W_TONE, 22, 1, 0, 100, S_NUM},
       {"FILTER DEPTH", W_PART, 33, 1, 0, 100, S_NUM}}},
     {"REVERB", G_FX, CHIP_PATCH,                           /* the Output Mode Edit page's (0x6F9C): the level is the patch's volume */
-     {{"TYPE", W_PATCH, 30, 1, 0, 31, S_NUM1}, {"LEVEL", W_PATCH, 32, 1, 0, 100, S_NUM}, {"BALANCE", W_PATCH, 31, 1, 0, 100, S_NUM},
+     {{"TYPE", W_PATCH, 30, 1, 0, 31, S_RTYPE}, {"LEVEL", W_PATCH, 32, 1, 0, 100, S_NUM}, {"BALANCE", W_PATCH, 31, 1, 0, 100, S_NUM},
       {"OUT MODE", W_PATCH, 29, 1, 0, 3, S_NUM1}}},
     {"CHORUS", G_FX, CHIP_TARGET,
-     {{"TYPE", W_TONE, 42, 1, 0, 7, S_NUM1}, {"RATE", W_TONE, 43, 1, 0, 100, S_NUM}, {"DEPTH", W_TONE, 44, 1, 0, 100, S_NUM},
+     {{"TYPE", W_TONE, 42, 1, 0, 7, S_CTYPE}, {"RATE", W_TONE, 43, 1, 0, 100, S_NUM}, {"DEPTH", W_TONE, 44, 1, 0, 100, S_NUM},
       {"BALANCE", W_TONE, 45, 1, 0, 100, S_NUM}}},
     {"EQ", G_FX, CHIP_TARGET,
      {{"LOW FREQ", W_TONE, 37, 1, 0, 15, S_LF}, {"LOW GAIN", W_TONE, 38, 1, 0, 24, S_GAIN}, {"HIGH FREQ", W_TONE, 39, 1, 0, 21, S_HF},
@@ -860,6 +878,9 @@ static const gpage_t pages[P_PAGES] = {
     {"MIDI", G_GLO, CHIP_GLOBAL,
      {{"CHANNEL", W_SET, SET_CHANNEL, 1, 0, 15, S_NUM1}, {"OMNI", W_SET, SET_OMNI, 1, 0, 1, S_ONOFF},
       {"CONTROL", W_SET, SET_CONTROL, 1, 0, 2, S_CONTROL}, {"LOCAL", W_SET, SET_LOCAL, 1, 0, 1, S_ONOFF}}},
+    {"MIDI 2", G_GLO, CHIP_GLOBAL,                         /* each tone on its own channel (d50.h d50_separate), kept with SAVE */
+     {{"SEPARATE", W_SET, SET_SEP, 1, 0, 1, S_ONOFF}, {"UPPER CH", W_SET, SET_SEP_UPPER, 1, 0, 15, S_NUM1},
+      {"LOWER CH", W_SET, SET_SEP_LOWER, 1, 0, 15, S_NUM1}, K_NONE}},
     {"TUNE", G_GLO, CHIP_GLOBAL,
      {{"MASTER TUNE", W_SET, SET_TUNE, 1, 0, 100, S_TUNE}, {"TRANSPOSE", W_SET, SET_TRANSPOSE, 1, 0, 24, S_SIGNED}, K_NONE, K_NONE}},
     {"TRANSFER", G_GLO, CHIP_GLOBAL,                       /* the Data Transfer menu (d50.h d50_transfer): K1 the item, SAVE as Enter */
@@ -907,6 +928,9 @@ static int32_t knob_value(const knob_t *k)
         case SET_XFER: return ui.xfer_item;
         case SET_XSTATE: return ui.xfer_on ? (ui.xfer_item == D50_XFER_LOAD || ui.xfer_item == D50_XFER_LOAD_O ? 1 : 2) : 0;
         case SET_CHASE: return d50_chase_on() ? 1 : 0;
+        case SET_SEP: return set.sep & SEP_ON ? 1 : 0;
+        case SET_SEP_UPPER: return (int32_t)sep_upper();
+        case SET_SEP_LOWER: return set.sep_lower;
         default:
             midi_values(v);
             return v[k->byte - SET_CHANNEL];
@@ -924,18 +948,80 @@ static void chase_set(uint32_t on)               /* the D-50's CHASE button (d50
     app_say("CHASE", on ? "ON" : "OFF");
 }
 /* A knob turned on a page: the patch's bytes (DT1s), or the settings (kept with SAVE) */
-static void knob_edit(const knob_t *k, int32_t step)
+/* A knob of the partials or the tone commons (a macro): its bytes as they were when it began (base), and one offset the turns move. Each
+ * byte is base + offset within the D-50's range, so a byte pinned at the end of its range comes back only once the offset is back within
+ * it, and turning back to where the knob began restores every byte as it was (upper cutoff 20, lower 90: +20 gives 40, 100; back -20
+ * gives 20, 90). The offset stops where every byte is pinned. A new patch, page or target, or a byte changed from outside (SysEx),
+ * begins the macro again from the bytes as they are then. */
+#define MACRO_BYTES 12u                          /* four partials of three bytes (an envelope's Decay) at most */
+static struct {
+    uint8_t on, n, bank, program;
+    int16_t offset;
+    uint16_t at[MACRO_BYTES];
+    uint8_t base[MACRO_BYTES], now[MACRO_BYTES];
+} macro[4];
+static void macro_reset(void)
 {
+    uint32_t i;
+    for (i = 0; i < 4u; i++)
+        macro[i].on = 0;
+}
+static void macro_turn(uint32_t slot, const knob_t *k, int32_t step)
+{
+    const uint8_t *p = d50_patch_bytes();
     const uint16_t *at;
     uint32_t n, i, j;
+    int32_t bmin = 255, bmax = 0;
+    if (!p || slot >= 4u)
+        return;
+    if (macro[slot].on && (macro[slot].bank != set.bank || macro[slot].program != set.program))
+        macro[slot].on = 0;
+    for (i = 0; macro[slot].on && i < macro[slot].n; i++)
+        if (p[macro[slot].at[i]] != macro[slot].now[i])
+            macro[slot].on = 0;                  /* (changed from outside: begin again) */
+    if (!macro[slot].on) {
+        n = knob_bytes(k, &at);
+        macro[slot].n = 0;
+        for (i = 0; i < n; i++)
+            for (j = 0; j < k->n && macro[slot].n < MACRO_BYTES; j++) {
+                const uint32_t a = at[i] + k->byte + j;
+                macro[slot].at[macro[slot].n] = (uint16_t)a;
+                macro[slot].base[macro[slot].n] = (uint8_t)clamp((int32_t)p[a], k->lo, k->hi);
+                macro[slot].now[macro[slot].n] = p[a];
+                macro[slot].n++;
+            }
+        macro[slot].offset = 0;
+        macro[slot].bank = set.bank;
+        macro[slot].program = set.program;
+        macro[slot].on = 1;
+    }
+    for (i = 0; i < macro[slot].n; i++) {
+        if (macro[slot].base[i] < bmin)
+            bmin = macro[slot].base[i];
+        if (macro[slot].base[i] > bmax)
+            bmax = macro[slot].base[i];
+    }
+    macro[slot].offset = (int16_t)clamp((int32_t)macro[slot].offset + step, (int32_t)k->lo - bmax, (int32_t)k->hi - bmin);
+    for (i = 0; i < macro[slot].n; i++) {
+        const uint32_t a = macro[slot].at[i];
+        const int32_t v = clamp((int32_t)macro[slot].base[i] + macro[slot].offset, k->lo, k->hi);
+        if (v != (int32_t)p[a])
+            (void)patch_edit(a, v - (int32_t)p[a], k->lo, k->hi);   /* (a DT1 only for a byte that changes) */
+        macro[slot].now[i] = p[a];
+    }
+}
+static void knob_edit(uint32_t slot, const knob_t *k, int32_t step)
+{
+    uint32_t i;
     uint8_t v[4];
+    if (k->show == S_RTYPE || k->show == S_CTYPE) {   /* the type's name over the page a moment */
+        ui.pop_until = (plat_ms() + 1200u) | 1u;
+        ui.pop_knob = (uint8_t)slot;
+    }
     switch (k->where) {
     case W_PART:
     case W_TONE:
-        n = knob_bytes(k, &at);
-        for (i = 0; i < n; i++)
-            for (j = 0; j < k->n; j++)
-                (void)patch_edit(at[i] + k->byte + j, step, k->lo, k->hi);
+        macro_turn(slot, k, step);
         return;
     case W_PATCH:
         (void)patch_edit(6u * 64u + k->byte, step, k->lo, k->hi);
@@ -984,6 +1070,24 @@ static void knob_edit(const knob_t *k, int32_t step)
     }
     case SET_XSTATE:
         return;
+    case SET_SEP:
+    case SET_SEP_UPPER:
+    case SET_SEP_LOWER: {                        /* the MIDI 2 page: the notes off, then the engine's spec again (d50_separate) */
+        const uint8_t old = set.sep, old_lower = set.sep_lower;
+        if (k->byte == SET_SEP)
+            set.sep = (uint8_t)(step > 0 ? set.sep | SEP_ON : set.sep & ~SEP_ON);
+        else if (k->byte == SET_SEP_UPPER)
+            set.sep = (uint8_t)((set.sep & SEP_ON) | (((uint32_t)clamp((int32_t)sep_upper() + (step > 0 ? 1 : -1), 0, 15) + 15u) & 15u));
+        else
+            set.sep_lower = (uint8_t)clamp((int32_t)set.sep_lower + (step > 0 ? 1 : -1), 0, 15);
+        if (set.sep != old || set.sep_lower != old_lower) {
+            uint32_t f = plat_lock();
+            d50_panic();
+            plat_unlock(f);
+            sep_apply();
+        }
+        break;
+    }
     case SET_CHASE:
         if ((uint32_t)(step > 0) != d50_chase_on())
             chase_set(step > 0);
@@ -1013,6 +1117,8 @@ static void page_button(uint32_t group)
         ui.page++;
     else
         ui.page = (uint8_t)first;
+    macro_reset();
+    ui.pop_until = 0;
 }
 static void uint_text(uint32_t v, char *b);
 /* The D-50's joystick on the play screen (#43), as its firmware has it (docs/D50-FIRMWARE.md, #58): K1 the stick's X, the balance between
@@ -1295,6 +1401,7 @@ static void program_step(int32_t to)         /* to: the patch over every bank, b
     i = (uint32_t)(((to % (int32_t)n) + (int32_t)n) % (int32_t)n);
     set.bank = (uint8_t)(i / per);
     set.program = (uint8_t)(i % per);
+    macro_reset();
     set_dirty = 1;
     bank_to(set.bank);
     d50_program(set.program);
@@ -1349,6 +1456,7 @@ static void input(void)
             page_button(G_GLO);
         } else if (k == B_SEL) {                 /* the edit target: ALL, UPPER, LOWER */
             ui.target = (uint8_t)((ui.target + 1u) % T_TARGETS);
+            macro_reset();
         } else if (k == B_HOME) {                /* (on its release, or after HOME_LONG_MS held: below) */
             ui.home_ms = plat_ms();
             ui.home_long = 0;
@@ -1463,7 +1571,7 @@ static void input(void)
         static const uint8_t knob[4] = {EN_K1, EN_K2, EN_K3, EN_K4};
         for (k = 0; k < 4u; k++)
             if ((e = plat_enc(knob[k])) != 0)
-                knob_edit(&pages[ui.page].k[k], e);
+                knob_edit(k, &pages[ui.page].k[k], e);
     } else {                                     /* the preset browser: K1 and K2 the joystick's X and Y (#43, #58), K3 the dot height of
                                                   * the true-size LCD (was K1) */
         if ((e = plat_enc(EN_K1)) != 0)
@@ -1642,6 +1750,19 @@ static void patch_number(char *t, uint32_t p)
     t[j] = 0;
 }
 /* ------------------------------------------------------------------- the pages' screen --- */
+/* The reverb's types by the D-50 Owner's Manual's names: 1..16 the D-50's own, 17..32 the factory reverb data's, which the engine plays
+ * for them whatever the bank (d5_effects.h kReverbTypes); the chorus's eight (d5_effects.h kChorusTypes, Owner's Manual p. 29) */
+static const char *const reverb_names[32] = {
+    "Small Hall", "Medium Hall", "Large Hall", "Chapel", "Box", "Small Metal Room", "Small Room", "Medium Room", "Medium Large Room",
+    "Large Room", "Single Delay", "Cross Delay", "Cross Delay", "Cross Delay", "Short Gate", "Long Gate", "Bright Hall", "Large Cave",
+    "Steel Pan", "Delay", "Delay", "Cross Delay", "Cross Delay", "Cross Delay", "Gate Reverb", "Reverse Gate", "Reverse Gate", "Slap Back",
+    "Slap Back", "Slap Back", "Twisted Space", "Space"};
+static const char *const chorus_names[8] = {"Chorus 1", "Chorus 2", "Flanger 1", "Flanger 2", "Feedback Chorus", "Tremolo",
+                                            "Chorus Tremolo", "Dimension"};
+static const char *type_name(const knob_t *k, int32_t v)
+{
+    return v < 0 ? "-" : k->show == S_RTYPE ? reverb_names[v & 31] : chorus_names[v & 7];
+}
 /* A knob's value as the page shows it (t: 12 characters at least) */
 static void knob_text(const knob_t *k, int32_t v, char *t)
 {
@@ -1664,7 +1785,9 @@ static void knob_text(const knob_t *k, int32_t v, char *t)
         return;
     }
     switch (k->show) {
-    case S_NUM1: uint_text((uint32_t)v + 1u, t); return;
+    case S_NUM1:
+    case S_RTYPE:
+    case S_CTYPE: uint_text((uint32_t)v + 1u, t); return;
     case S_CHASE: s = chase[v]; break;
     case S_ONOFF: s = v ? "ON" : "OFF"; break;
     case S_CONTROL: s = control[v]; break;
@@ -1736,6 +1859,65 @@ static void big_text(int32_t x, int32_t y, int32_t w, int32_t h, const char *s, 
         cv_text(x, y + (h - (int32_t)FONT_B.h) / 2, &FONT_B, s, c);
     }
 }
+/* The popup's name (pop_draw): on one line in the largest face that fits, else on two (a break at a space) */
+static int32_t pop_width(uint32_t face, const char *s, uint32_t n)
+{
+    char b[24];
+    uint32_t i;
+    if (face == 0u)
+        return view_width(&VIEW_NAME, s, n);
+    for (i = 0; i < n && s[i] && i < sizeof b - 1u; i++)
+        b[i] = s[i];
+    b[i] = 0;
+    return (int32_t)text_w(face == 1u ? &FONT_L : &FONT_M, b);
+}
+static void pop_line(uint32_t face, int32_t y, const char *s, uint32_t n)   /* centred, y the capitals' top */
+{
+    const uint8_t *hg = VIEW_NAME.data + VIEW_NAME.off['H' - VIEW_NAME.first];
+    const int32_t x = (240 - pop_width(face, s, n)) / 2;
+    char b[24];
+    uint32_t i;
+    if (face == 0u) {
+        view_text_n(x, y - (int32_t)hg[1], &VIEW_NAME, s, n, C_WHITE);
+        return;
+    }
+    for (i = 0; i < n && s[i] && i < sizeof b - 1u; i++)
+        b[i] = s[i];
+    b[i] = 0;
+    cv_text(x, y - (face == 1u ? 6 : 4), face == 1u ? &FONT_L : &FONT_M, b, C_WHITE);
+}
+/* The type's name over the page while its knob turns (ui.pop_until): a 240 x 144 box from PG_HEAD_H + 12 */
+static void pop_draw(void)
+{
+    const knob_t *k = &pages[ui.page].k[ui.pop_knob & 3u];
+    const int32_t v = knob_value(k);
+    const char *name = type_name(k, v);
+    char t[24];
+    uint32_t face, n = text_len(name), i, best;
+    cv_begin(240, 144, C_BLACK);
+    cv_rect(4, 0, 232, 144, C_LINE);
+    cv_rect(6, 2, 228, 140, C_BLACK);
+    t[0] = 0;
+    text_cat(t, k->show == S_RTYPE ? "REVERB " : "CHORUS ");
+    uint_text((uint32_t)(v < 0 ? 0 : v) + 1u, t + text_len(t));
+    cv_text((240 - (int32_t)text_w(&FONT_B, t)) / 2, 12, &FONT_B, t, C_GRAY);
+    for (face = 0; face < 3u; face++) {
+        if (pop_width(face, name, n) <= 220) {
+            pop_line(face, 64, name, n);
+            break;
+        }
+        for (best = 0, i = 1; i < n; i++)        /* two lines: the most even break at a space where both fit */
+            if (name[i] == ' ' && pop_width(face, name, i) <= 220 && pop_width(face, name + i + 1, n - i - 1u) <= 220 &&
+                (!best || (i > n / 2 ? i - n / 2 : n / 2 - i) < (best > n / 2 ? best - n / 2 : n / 2 - best)))
+                best = i;
+        if (best) {
+            pop_line(face, 46, name, best);
+            pop_line(face, 96, name + best + 1, n - best - 1u);
+            break;
+        }
+    }
+    cv_blit(0, PG_HEAD_H + 12);
+}
 static void page_draw(void)
 {
     const gpage_t *g = &pages[ui.page];
@@ -1758,7 +1940,13 @@ static void page_draw(void)
     }
     cv_rect(0, PG_HEAD_H - 1, 240, 1, C_LINE);
     cv_blit(0, 0);
-    for (r = 0; r < 2u; r++) {                   /* the knobs: K1 K2 above, K3 K4 below */
+    if (ui.pop_until) {                          /* the popup, the rows around it blank */
+        cv_begin(240, 12, C_BLACK);
+        cv_blit(0, PG_HEAD_H);
+        cv_blit(0, PG_HEAD_H + 12 + 144);
+        pop_draw();
+    }
+    for (r = 0; r < 2u && !ui.pop_until; r++) {  /* the knobs: K1 K2 above, K3 K4 below */
         cv_begin(240, PG_ROW_H, C_BLACK);
         cv_rect(119, 0, 1, PG_ROW_H, C_LINE);
         if (r == 0u)
@@ -1768,6 +1956,11 @@ static void page_draw(void)
             const int32_t x0 = (int32_t)i * 120 + 8, v = k->where == W_NONE ? -1 : knob_value(k);
             cv_text(x0, 4, &FONT_XS, k->label, C_GRAY);
             knob_text(k, v, t);
+            if ((k->show == S_RTYPE || k->show == S_CTYPE) && v >= 0 && (int32_t)text_w(&FONT_M, type_name(k, v)) <= 104)
+            {                                    /* (the name, where it fits) */
+                t[0] = 0;
+                text_cat(t, type_name(k, v));
+            }
             big_text(x0, 20, 104, 50, t, v < 0 ? C_DIM : C_HI);
             if (v >= 0 && k->hi > k->lo && k->show != S_XSTATE) {   /* where the value is in its range */
                 cv_rect(x0, 74, 104, 4, C_LINE);
@@ -1962,6 +2155,10 @@ void app_frame(void)
     }
     if (midi_count != last_midi) {
         last_midi = midi_count;
+        ui.redraw = 1;
+    }
+    if (ui.pop_until && (int32_t)(now - ui.pop_until) >= 0) {
+        ui.pop_until = 0;
         ui.redraw = 1;
     }
     if (ui.msg_until && now >= ui.msg_until) {

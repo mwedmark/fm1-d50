@@ -68,15 +68,19 @@ K4 bottom right, each with a bar for where it is in its range), and the patch an
 | EDIT | 1 FILTER: Cutoff, Resonance, Env Depth, Key Follow (TVF). 2 TONE: Tone Balance, Partial Balance, Key Mode, Split Point |
 | ENV | 1 FILTER ENV, 2 AMP ENV: Attack (T1), Decay (T2 to T4 together), Sustain (the sustain level), Release (T5) |
 | LFO | Rate, Delay (LFO-1), Pitch Depth (P-Mod LFO depth), Filter Depth (the TVF's LFO depth) |
-| FX | 1 REVERB: Type, Level, Balance, Output Mode. 2 CHORUS: Type, Rate, Depth, Balance. 3 EQ: Low Freq, Low Gain, High Freq, High Gain. 4 EQ Q: High Q |
+| FX | 1 REVERB: Type (its name shows while it turns), Level, Balance, Output Mode. 2 CHORUS: Type, Rate, Depth, Balance. 3 EQ: Low Freq, Low Gain, High Freq, High Gain. 4 EQ Q: High Q |
 | SEQ | CHASE: Mode, Level, Time, Chase on or off |
-| GLO | 1 SETUP: Output, Voices, Velocity Curve, Store. 2 MIDI: Channel, Omni, Control, Local. 3 TUNE: Master Tune, Key Transpose. 4 DATA TRANSFER |
+| GLO | 1 SETUP: Output, Voices, Velocity Curve, Store. 2 MIDI: Channel, Omni, Control, Local. 3 MIDI 2: Separate, Upper Ch, Lower Ch. 4 TUNE: Master Tune, Key Transpose. 5 DATA TRANSFER |
 | SAVE | Saves the patch, bank, octave, the LCD view, the MIDI settings, Master Tune and Key Transpose and the SETUP page; and bank 1, when SysEx changed it and it is not yet saved (below). Held 2 s: WRITE (below) |
 
 A button pressed again steps to its next page, and after the last back to the first. A knob on a partial's or a tone's page moves
 the byte in every partial or tone of the target by the same step, each within the D-50's range, so a patch keeps its own balance between
 them; the value shown is the target's first partial's (or tone's). All the page edits are edits of the current patch, sent as DT1s, as the
 D-50's own: they last until another patch is chosen, SysEx reads them back, and WRITE keeps them with the patch.
+
+**Separate** (GLO, MIDI 2) is the FM-1's own: on, every patch plays as the D-50's SEP key mode (SEP-S for a solo patch), the Upper on
+Upper Ch and the Lower on Lower Ch (the FM-1's keys play the Lower); off (the default), both tones on the basic channel as the patch has them.
+Kept with SAVE.
 
 **Output** (GLO, SETUP) is the FM-1's own: **MIXED** (the default) plays both tones on both outputs in output modes 2 to 4, where the
 D-50 puts the Upper on the right and the Lower on the left; **D-50** keeps the D-50's routing. Mode 1 and a WHOLE patch sound the same in both.
@@ -185,7 +189,7 @@ Where the FM-1 differs from a D-50 (docs/D50-FIRMWARE.md):
 - It has no card memory in SysEx: the D-50's card items of the Data Transfer menu have no counterpart, and the FM-1's other banks (C) are not reachable by address. `02 00 00` is the bank that is chosen.
 - It starts a dump itself from the Data Transfer page (below), as the D-50 does from its menu; a computer may also ask for one (RQ1, RQD) at any time.
 
-**Data Transfer** (GLO, the fourth page; K1 the item, SAVE starts it), the D-50's own menu for a librarian that waits for the synth to begin, as D50 Librarian's download does. K1 chooses the item, SAVE starts it (as the D-50's Enter; on this page SAVE does not save the settings), and leaving the page (EDIT, SEL) ends a transfer under way. The items are the D-50's, of the whole internal memory (`02 00 00`: the bank in RAM, with the reverb data once a dump brought them):
+**Data Transfer** (GLO, the fifth page; K1 the item, SAVE starts it), the D-50's own menu for a librarian that waits for the synth to begin, as D50 Librarian's download does. K1 chooses the item, SAVE starts it (as the D-50's Enter; on this page SAVE does not save the settings), and leaving the page (EDIT, SEL) ends a transfer under way. The items are the D-50's, of the whole internal memory (`02 00 00`: the bank in RAM, with the reverb data once a dump brought them):
 
 | Item | What the FM-1 sends |
 | --- | --- |

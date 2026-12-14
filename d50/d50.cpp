@@ -243,12 +243,20 @@ bool spec_live[2];
 // Chase Play's patch parameters (the patch block's bytes 34..36: mode 0 U-L, 1 U-L-L, 2 U-L-U; level 0..100; time 0..100), with the spec
 struct ChaseSpec { uint8_t mode, level, time; } chase_spec[2];
 bool temp_dirty;                                 // DT1 changed the temporary area since its spec was built (main loop)
+unsigned force_sep;                              // d50_separate: every patch played as SEP, the Upper on this channel (1..16); 0 as the patch has it
 bool program_dirty;                              // DT1 or DAT wrote the current patch's place in the bank: it is taken again (#86)
 
 void build_spec(bool live)
 {
     const unsigned slot = (spec_serial + 1U) & 1U;
     new (spec_memory[slot]) d5::PatchSpec(d5::patch_from_bytes(temp_patch, pcm));   // (trivially destructible: nothing to end first)
+    if (force_sep) {                             // (d50_separate: the patch's key mode as SEP, SEP-S for a solo one; SepCH the FM-1's)
+        d5::PatchSpec &f = *reinterpret_cast<d5::PatchSpec *>(spec_memory[slot]);
+        f.key_mode = d5::KeyMode::kSplit;
+        f.separate = true;
+        f.solo_upper = f.solo_lower = false;
+        f.sep_channel = static_cast<int>(force_sep);
+    }
     patch_name(temp_patch, names[slot]);
     spec_live[slot] = live;
     chase_spec[slot] = ChaseSpec{temp_patch[6 * 64 + 34], temp_patch[6 * 64 + 35], temp_patch[6 * 64 + 36]};
@@ -376,6 +384,13 @@ extern "C" void d50_bend(unsigned value) { d50_bend_ch(0, value); }
 extern "C" void d50_sep(unsigned status, unsigned d1, unsigned d2)
 {
     push(kEvSep << 24 | (status >> 4 & 15U) << 16 | (d1 & 127U) << 8 | (d2 & 127U));
+}
+extern "C" void d50_separate(unsigned upper)
+{
+    if (upper > 16U) upper = 0U;
+    if (upper == force_sep) return;
+    force_sep = upper;
+    temp_dirty = true;                           // (the spec again: d50_edit_poll)
 }
 extern "C" unsigned d50_sep_channel(void) { return ready && patch ? static_cast<unsigned>(patch->sep_channel()) : 0U; }
 extern "C" void d50_mode(unsigned mode, unsigned channels)
