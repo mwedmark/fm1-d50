@@ -70,7 +70,7 @@ K4 bottom right, each with a bar for where it is in its range), and the patch an
 | LFO | Rate, Delay (LFO-1), Pitch Depth (P-Mod LFO depth), Filter Depth (the TVF's LFO depth) |
 | FX | 1 REVERB: Type (its name shows while it turns), Level, Balance, Output Mode. 2 CHORUS: Type, Rate, Depth, Balance. 3 EQ: Low Freq, Low Gain, High Freq, High Gain. 4 EQ Q: High Q |
 | SEQ | CHASE: Mode, Level, Time, Chase on or off |
-| GLO | 1 SETUP: Output, Voices, Velocity Curve, Store. 2 MIDI: Channel, Omni, Control, Local. 3 MIDI 2: Separate, Upper Ch, Lower Ch. 4 CLOCK: Source, BPM, Chase Sync, Delay Sync. 5 TUNE: Master Tune, Key Transpose. 6 DATA TRANSFER |
+| GLO | 1 SETUP: Output, Voices, Velocity Curve, Store. 2 MIDI: Channel, Omni, Control, Local. 3 MIDI 2: Separate, Upper Ch, Lower Ch, Pressure. 4 CLOCK: Source, BPM, Chase Sync, Delay Sync. 5 TUNE: Master Tune, Key Transpose. 6 DATA TRANSFER |
 | SAVE | Saves the patch, bank, octave, the LCD view, the MIDI settings, Master Tune and Key Transpose and the SETUP page; and bank 1, when SysEx changed it and it is not yet saved (below). Held 2 s: WRITE (below) |
 
 A button pressed again steps to its next page, and after the last back to the first. A knob on a partial's or a tone's page moves
@@ -81,6 +81,10 @@ D-50's own: they last until another patch is chosen, SysEx reads them back, and 
 **Separate** (GLO, MIDI 2) is the FM-1's own: on, every patch plays as the D-50's SEP key mode (SEP-S for a solo patch), the Upper on
 Upper Ch and the Lower on Lower Ch (the FM-1's keys play the Lower; the same channel for both plays both); off (the default), both tones on the basic channel as the patch has them.
 Kept with SAVE.
+
+**Pressure** (GLO, MIDI 2, K4): the keys' pressure as the D-50's aftertouch (and channel pressure on TxCH). OFF by default (and for a
+setting saved before it): many patches bend or add vibrato with aftertouch, and a resting finger's reading wanders. ON, pressure below
+15 % sends nothing and the rest is smoothed. XCHORD never sends it. Kept with SAVE.
 
 **Clock** (GLO, CLOCK) is the FM-1's own, the D-50 has no MIDI sync. Source INT plays at BPM (40 to 240, 120 at first); EXT follows MIDI
 clock (24 a quarter note) and goes back to BPM when the clock has stopped for a second. Chase Sync (OFF, 1/4, 1/8, 1/8T, 1/16, 1/16T) sets

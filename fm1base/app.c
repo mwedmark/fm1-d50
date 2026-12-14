@@ -23,8 +23,13 @@ typedef struct {
     uint8_t sep_lower;                   /* the Lower's channel less 1 with SEP_ON (0: channel 1) */
     uint8_t clock;                       /* the CLOCK page (ours; 0 in an older record): CLOCK_EXT, the Chase and the Delay sync's division */
     int8_t bpm_off;                      /* the internal tempo less 120 (40 .. 240 BPM; 0, 120 BPM, in an older record) */
-    uint8_t spare[2];
+    uint8_t flags;                       /* ours (the record's spare byte, so an older one reads 0): FLAG_PRESSURE */
+    uint8_t spare;
 } settings_t;
+#define PRESS_DEAD 19u                   /* the keys' pressure: below this (15 %) nothing */
+#define PRESS_MS 8u                      /* the smoothing's step (a quarter of the way each: ~30 ms to 2/3) */
+#define PRESS_HYST 3u                    /* a change smaller than this is not sent */
+#define FLAG_PRESSURE 0x01u              /* the MIDI 2 page's Pressure: the keys' pressure as aftertouch (off, the default: none) */
 #define CLOCK_EXT 0x80u                  /* the tempo from MIDI clock (24 a quarter note), the internal one when it stops */
 #define CLOCK_CHASE_MASK 7u              /* Chase sync: DIV_* (0 OFF: the patch's Chase Time) */
 #define CLOCK_DELAY_SHIFT 3u             /* Delay sync: DIV_* (0 OFF: the delay types' own times) */
@@ -526,6 +531,7 @@ static void settings_load(void)
     set.sep &= SEP_ON | SEP_UPPER_MASK;
     set.sep_lower &= 15u;
     xrec_load();
+    set.flags &= FLAG_PRESSURE;
     set.clock &= CLOCK_EXT | CLOCK_CHASE_MASK | CLOCK_DELAY_MASK;
     if ((set.clock & CLOCK_CHASE_MASK) > 5u)
         set.clock &= ~CLOCK_CHASE_MASK;
@@ -908,7 +914,7 @@ enum { S_NUM, S_NUM1, S_CHASE, S_ONOFF, S_CONTROL, S_STORE, S_LF, S_HF, S_HQ, S_
        S_SIGNED, S_XFER, S_XSTATE, S_RTYPE, S_CTYPE, S_SRC, S_DIV, S_CTIME };    /* how a value is shown (S_RTYPE, S_CTYPE: the reverb's and the chorus's
                                                            * type, its name when it fits, and in a popup while the knob turns) */
 enum { SET_OUTPUT, SET_VOICES, SET_VCURVE, SET_STORE, SET_CHANNEL, SET_OMNI, SET_CONTROL, SET_LOCAL, SET_TUNE, SET_TRANSPOSE, SET_XFER,
-       SET_XSTATE, SET_CHASE, SET_SEP, SET_SEP_UPPER, SET_SEP_LOWER, SET_CLK_SRC, SET_BPM, SET_CHASE_SYNC, SET_DELAY_SYNC };
+       SET_XSTATE, SET_CHASE, SET_SEP, SET_SEP_UPPER, SET_SEP_LOWER, SET_CLK_SRC, SET_BPM, SET_CHASE_SYNC, SET_DELAY_SYNC, SET_PRESSURE };
 enum { T_ALL, T_UPPER, T_LOWER, T_TARGETS };               /* SEL's edit target (ui.target) */
 enum { CHIP_TARGET, CHIP_PATCH, CHIP_GLOBAL };             /* the header's chip: the target, or what the page edits */
 enum { G_HOME, G_EDIT, G_ENV, G_LFO, G_FX, G_SEQ, G_GLO };
@@ -969,7 +975,7 @@ static const gpage_t pages[P_PAGES] = {
       {"CONTROL", W_SET, SET_CONTROL, 1, 0, 2, S_CONTROL}, {"LOCAL", W_SET, SET_LOCAL, 1, 0, 1, S_ONOFF}}},
     {"MIDI 2", G_GLO, CHIP_GLOBAL,                         /* each tone on its own channel (d50.h d50_separate), kept with SAVE */
      {{"SEPARATE", W_SET, SET_SEP, 1, 0, 1, S_ONOFF}, {"UPPER CH", W_SET, SET_SEP_UPPER, 1, 0, 15, S_NUM1},
-      {"LOWER CH", W_SET, SET_SEP_LOWER, 1, 0, 15, S_NUM1}, K_NONE}},
+      {"LOWER CH", W_SET, SET_SEP_LOWER, 1, 0, 15, S_NUM1}, {"PRESSURE", W_SET, SET_PRESSURE, 1, 0, 1, S_ONOFF}}},
     {"CLOCK", G_GLO, CHIP_GLOBAL,                          /* the tempo (ours: the D-50 has no MIDI sync), kept with SAVE */
      {{"SOURCE", W_SET, SET_CLK_SRC, 1, 0, 1, S_SRC}, {"BPM", W_SET, SET_BPM, 1, 40, 240, S_NUM},
       {"CHASE SYNC", W_SET, SET_CHASE_SYNC, 1, 0, 5, S_DIV}, {"DELAY SYNC", W_SET, SET_DELAY_SYNC, 1, 0, 5, S_DIV}}},
@@ -1035,6 +1041,7 @@ static int32_t knob_value(const knob_t *k)
         case SET_DELAY_SYNC: return (int32_t)((set.clock & CLOCK_DELAY_MASK) >> CLOCK_DELAY_SHIFT);
         case SET_SEP_UPPER: return (int32_t)sep_upper();
         case SET_SEP_LOWER: return set.sep_lower;
+        case SET_PRESSURE: return set.flags & FLAG_PRESSURE ? 1 : 0;
         default:
             midi_values(v);
             return v[k->byte - SET_CHANNEL];
@@ -1226,6 +1233,9 @@ static void knob_edit(uint32_t slot, const knob_t *k, int32_t step)
         }
         break;
     }
+    case SET_PRESSURE:                           /* the keys' aftertouch on or off (off: input() sends 0 once, then nothing) */
+        set.flags = (uint8_t)(step > 0 ? set.flags | FLAG_PRESSURE : set.flags & ~FLAG_PRESSURE);
+        break;
     case SET_CHASE:
         if ((uint32_t)(step > 0) != d50_chase_on())
             chase_set(step > 0);
@@ -1593,12 +1603,28 @@ static void input(void)
         else if (!(keys & bit) && (ui.keys & bit))
             note(n, 0u);
     }
-    {                                            /* the keys' pressure as the D-50's channel aftertouch: the hardest-pressed held key
-                                                  * (lib/touch.h touch_pressure, 0 at rest; the top row has none). Sent when it moves. */
-        uint32_t p = 0;
-        for (k = 0; k < NKEYS; k++)
-            if ((keys & 1u << k) && touch_pressure(k) > p)
-                p = touch_pressure(k);
+    {                                            /* the keys' pressure as the D-50's channel aftertouch, with the MIDI 2 page's Pressure on
+                                                  * (off, the default: none; many patches bend or vibrato with aftertouch, and a resting
+                                                  * finger's reading wanders): the hardest-pressed held key (lib/touch.h touch_pressure, 0 at
+                                                  * rest; the top row has none), below PRESS_DEAD nothing, the rest scaled to 0..127, smoothed
+                                                  * (a one-pole every PRESS_MS) and sent when it moves PRESS_HYST or reaches 0. XCHORD: none */
+        static uint32_t ps, pms;                 /* the smoothed value, Q8; when it was last stepped */
+        uint32_t p = 0, now = plat_ms();
+        if ((set.flags & FLAG_PRESSURE) && !xc_on) {
+            for (k = 0; k < NKEYS; k++)
+                if ((keys & 1u << k) && touch_pressure(k) > p)
+                    p = touch_pressure(k);
+            p = p <= PRESS_DEAD ? 0u : (p - PRESS_DEAD) * 127u / (127u - PRESS_DEAD);
+        }
+        if (!p) {
+            ps = 0;                              /* (let go, or off: at once) */
+        } else if (now - pms >= PRESS_MS) {
+            pms = now;
+            ps += (int32_t)((p << 8) - ps) / 4;
+        }
+        p = (ps + 128u) >> 8;
+        if (p && p != ui.pressure && (p > ui.pressure ? p - ui.pressure : ui.pressure - p) < PRESS_HYST)
+            p = ui.pressure;                     /* (a step smaller than the hysteresis: kept) */
         if (p != ui.pressure && !xc) {
             if (local_on()) {                    /* (Local off: only sent, #67) */
                 uint32_t f = plat_lock();
