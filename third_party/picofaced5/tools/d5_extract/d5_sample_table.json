@@ -946,10 +946,10 @@
   {
    "pcm": 95,
    "name": "Loop19",
-   "start": 4096,
-   "end": 36864,
+   "start": 0,
+   "end": 32768,
    "looped": true,
-   "basis": "firmware attribute tables ic22@0xFF00/0xFF80: start page 0x42, length class 4; region loops whole; root borrowed from first constituent Vibes",
+   "basis": "firmware attribute tables ic22@0xFF00/0xFF80: start page 0x42, length class 4 (fm1-d50: Roland's D-50 VST plays it from word 0, page 0x40: its first 0.98 s match Marmba, Vibes, Xylo1, Xylo2 and Log_Bs in order, correlation 0.89-0.98); region loops whole; root borrowed from first constituent Vibes",
    "pages": 16,
    "root_hz": 500.0
   },
