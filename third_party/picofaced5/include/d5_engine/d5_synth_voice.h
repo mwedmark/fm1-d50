@@ -150,6 +150,20 @@ public:
                      * velTerm * (100.0f / 256.0f) * 0.01f;
         // env_units_ is "chip units per unit of envelope level" -- the
         // Env5 output 0..1 scales it below.
+#ifndef D5_TVF_ENV_QUANT
+#define D5_TVF_ENV_QUANT 1
+#endif
+#if D5_TVF_ENV_QUANT
+        // fm1-d50: each envelope level lands on a whole chip unit, (L * D) >> 8 as the firmware writes it: the fractional part the
+        // float law kept made every sustained envelope about a unit bright of Roland's D-50 VST, which the static base hid.
+        if (env_units_ > 0.0f) {
+            const float u = env_units_ * 100.0f;
+            auto q = [u](float lv) { return lv <= 0.0f ? lv : static_cast<float>(static_cast<int>(lv * u + 1e-3f)) / u; };
+            for (int k = 0; k < 3; ++k) spec_.tvf_env.l[k] = q(spec_.tvf_env.l[k]);
+            spec_.tvf_env.sustain = q(spec_.tvf_env.sustain);
+            spec_.tvf_env.end = q(spec_.tvf_env.end);
+        }
+#endif
         // The D-50's own base cutoff, byte-exact from IC25 0x0809-0x08EB:
         // a 16-bit accumulator takes (cutoff + 27) * 128, plus or minus
         // the bias (table 0x08EC magnitude times the distance past the
@@ -165,7 +179,14 @@ public:
         // drifting further shut above it. Roland's D-50 VST, dry, puts
         // Arco Strings' tenth harmonic at -25 dB on three octaves; the old
         // base gave -57.
-        base_cv_ = spec.cutoff * 200.0f + 54.0f
+        // fm1-d50: 55, not the EPROM's 54 (plugin and EPROM disagree; the sound follows the plugin). Roland's D-50 VST, saw at
+        // note 60, cutoff 30..60: every static cutoff reads a chip unit brighter than 2 * cutoff + 54 (brightness 0.3..1.7 dB,
+        // the attenuated region 0.9 dB louder), and with the envelope levels on whole units (D5_TVF_ENV_QUANT) the enveloped
+        // cases agree with 55 too (54: 1 / 36 of them, 55: 36 / 36).
+#ifndef D5_TVF_BASE_CV
+#define D5_TVF_BASE_CV 55.0f
+#endif
+        base_cv_ = spec.cutoff * 200.0f + D5_TVF_BASE_CV
                    + (spec.cutoff_keyfollow - spec.pitch_keyfollow)
                      * (85.0f / 64.0f) * static_cast<float>(key_rel60);
         // TVF bias: past the bias point, in its direction, the cutoff
