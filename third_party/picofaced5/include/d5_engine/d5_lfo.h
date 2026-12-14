@@ -299,6 +299,9 @@ inline constexpr uint16_t kPEnvTicks[51] = {
     180, 200, 224, 248, 288, 308, 344, 384, 428, 476, 532, 592, 660,
     736, 820, 916, 1020};
 
+#ifndef D5_PENV_SKIP_TICKS
+#define D5_PENV_SKIP_TICKS 2.0f   // fm1-d50: the empty segment still costs two ticks (VST: 0 / 1 / 2 / 3 ticks tried, 2 within 1.6 c after it)
+#endif
 class PitchEnv {
 public:
     void start(const PitchEnvSpec& spec, float sample_rate,
@@ -335,7 +338,9 @@ public:
         // ms, every time, while the TVA is already 2 ms in. Until then the
         // pitch rests on L0. (Two partials on opposite P-ENV modes owe
         // their later phase relation to exactly this area.)
-        pre_ = static_cast<int32_t>(kPEnvStartTicks * sr_ / kTickHz);
+        // fm1-d50: a ramp leaves a tick earlier than a jump lands: the VST's pitch ramps (T1 25/30, either mode) run 10 ms ahead
+        // of a 1.4-tick start, the same shape, so a first segment that ramps waits 0.4 ticks.
+        pre_ = static_cast<int32_t>((jump_[0] ? kPEnvStartTicks : kPEnvStartTicks - 1.0f) * sr_ / kTickHz);
         if (pre_ <= 0) arm(0, spec_.l1);
     }
 
@@ -395,6 +400,16 @@ private:
     void D5_HOT_SHARED(arm)(int seg, float target) {
         seg_ = seg;
         remaining_ = static_cast<int32_t>(t_[seg] * sr_);
+        // fm1-d50: a segment with nothing to travel takes no time but two ticks (D5_PENV_SKIP_TICKS). Roland's D-50 VST, L0 = L1 (0 or 100) or L1 = L2 = 100 with
+        // T1/T2 30..40: its pitch leaves for the next level at once, where the engine held the level for the whole 1.1-3.5 s.
+        {
+            const float d = target - level_;
+            if (d < 1e-4f && d > -1e-4f) {
+                level_ = target; step_ = 0.0f;
+                remaining_ = static_cast<int32_t>(D5_PENV_SKIP_TICKS * sr_ / kTickHz);
+                return;
+            }
+        }
         if (jump_[seg]) {
             level_ = target;          // instant, then hold the tick out
             step_ = 0.0f;
