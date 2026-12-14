@@ -139,7 +139,8 @@ inline float D5_MATH(fast_cos)(float turns) { return fast_sin(turns + 0.25f); }
 inline float D5_MATH(fast_exp2)(float x) {
     if (x < -126.0f) return 0.0f;
     if (x > 127.0f) x = 127.0f;
-    const int n = static_cast<int>(x) - (x < 0.0f ? 1 : 0);   // floor
+    int n = static_cast<int>(x);                // floor: a negative integer x stays n (f = 0), never n - 1 with f = 1.0,
+    if (static_cast<float>(n) > x) --n;         // which read kExp2 one entry past its end (exp2(-10) came out 0)
     const float f = x - static_cast<float>(n);
     const float y = f * kExpSize;
     const int i = static_cast<int>(y);          // fm1-d50: f rounded to 1.0 gives kExpSize, frac 0; the spare entry covers i+1

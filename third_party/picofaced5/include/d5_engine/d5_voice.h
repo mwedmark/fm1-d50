@@ -305,8 +305,7 @@ public:
                 const int chip = tva_chip_level(
                     syn.tva_level_byte, syn.tva_velo_byte, syn.reso_byte,
                     isPcm, syn.tva_bias_point, syn.tva_bias_level, key, v127);
-                const float lvl = chip <= 0
-                    ? 0.0f : fast_exp2((chip - 155) * 0.0625f);
+                const float lvl = fast_exp2((chip - 155) * 0.0625f);
                 build_tva_env(syn.tva_bytes, key, v127, lvl, syn.tva_env);
                 spec_.pcm_env[i] = syn.tva_env;
             }

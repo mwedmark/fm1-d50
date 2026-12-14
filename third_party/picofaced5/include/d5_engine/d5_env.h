@@ -145,6 +145,8 @@ inline constexpr uint8_t kTvaBiasCurve[13] = {
 // Nominal full level (p35=100, neutral velocity range) is 131; a hot
 // strike on a full positive range reaches 155, which is the design
 // ceiling -- 155 + envelope 100 = 255, the chip's full scale.
+inline constexpr int kTvaChipFloor = -13;
+
 inline int tva_chip_level(int p35, int p36, int p14, bool is_pcm,
                           int p37, int p38, int key, int vel127) {
     // fm1-d50: the Velocity Range counts in full, as the ROM has it (v1.06 0x09C4-0x0A17). Issue #95 had scaled it to 6/16 from one
@@ -164,8 +166,9 @@ inline int tva_chip_level(int p35, int p36, int p14, bool is_pcm,
     const int pt = (p37 & 0x3F) - 27;
     const int dist = (p37 & 0x40) ? (key - pt) : (pt - key);
     if (dist > 0) {
-        const int prod = kTvaBiasCurve[p38 > 12 ? 12 : p38] * dist;
-        if (prod >= 0x1000) return 0;      // hard mute past the curve
+        // fm1-d50: no mute past the curve. Roland's D-50 VST goes on down to a floor (see the return below): bias level 0 at 12 / 18 /
+        // 24 keys from the point gives -36.0 / -54.3 / -54.2 dB, here -35.8 and then silence.
+        const int prod = kTvaBiasCurve[p38 > 12 ? 12 : p38] * (dist > 64 ? 64 : dist);
         bias = prod >> 5;
     }
     int chip = base + velT - bias;
@@ -174,7 +177,9 @@ inline int tva_chip_level(int p35, int p36, int p14, bool is_pcm,
     // over level 100's neutral at velocity 127, level 80 stays 3.8 dB
     // under it, and a bias point below the key comes off before the cap.
     if (chip > 142) chip = 142;
-    return chip < 0 ? 0 : chip;
+    // fm1-d50: the floor is 144 units (54.2 dB) under level 100's 131, not 0 and silence: the VST holds -54.3 dB there whatever took
+    // the level down (level 100, 60, 30 with bias level 0 at 12..24 keys all land on it).
+    return chip < kTvaChipFloor ? kTvaChipFloor : chip;
 }
 
 // TVF envelope from bytes. D is the effective depth 0..255 the firmware
@@ -341,7 +346,7 @@ public:
         }
     }
     D5_INL float level() const {
-        if (spec_.log_segments && remaining_ <= 0 && !coast_ && level_ <= 1.05e-3f) return 0.0f;
+        if (spec_.log_segments && remaining_ <= 0 && !coast_ && level_ <= 1.05e-3f && to_zero_) return 0.0f;
         return level_ < 0.0f ? 0.0f : level_;
     }
 
@@ -440,6 +445,7 @@ private:
             const bool to_zero = target <= z && (seg >= 3 || (seg == 4));
             const float to = to_zero ? z : (target < kFloor ? kFloor : target);
             coast_ = to_zero && spec_.zero > 0.0f;
+            to_zero_ = to_zero || target < kFloor * 0.5f;   // fm1-d50: a low level held on purpose (the TVA floor) is no silence
             if (spec_.r[seg] > 0.0f) {
                 // Rate semantics: duration follows from the dB distance.
                 const float dist_db = 20.0f * std::log10(from / to);
@@ -472,6 +478,7 @@ private:
     float factor_ = 1.0f;
     bool seg_log_ = false;
     bool coast_ = false;          // ramping past chip zero at the segment's rate
+    bool to_zero_ = true;         // the segment heads for silence (not a low sustain)
     int32_t remaining_ = 0;
     int seg_ = 0;
     bool held_ = false;
