@@ -56,6 +56,14 @@ struct PcmSampleRef {
 // high, the bass and piano loops one to two octaves high.
 inline constexpr float kPcmPitchRefHz = 32000.0f / 128.0f;
 
+// fm1-d50: PCM partials sit 2.4 dB under full-scale words against the synth partials. Roland's D-50 VST, one PCM partial in
+// structure 3 against a square at note 48 (both through the same tone path): waves 1..100 at note 60 read 1.3..2.6 dB louder
+// here, median 2.35 (one-shots and loops alike, notes 36 and 84 within 0.8 dB of it).
+#ifndef D5_PCM_GAIN
+#define D5_PCM_GAIN 0.759f
+#endif
+inline constexpr float kPcmScale = D5_PCM_GAIN / 32768.0f;
+
 class PcmVoice {
 public:
     void note_on(const PcmSampleRef& s, float note, float velocity,
@@ -106,8 +114,8 @@ public:
             // of the signal on VIOLlp, and exactly nothing on Noise, whose last
             // word happens to equal its first.
             const uint32_t j = (index + 1 < length) ? index + 1 : (looped ? 0u : index);
-            const float a = data[index] * (1.0f / 32768.0f);
-            const float b = data[j] * (1.0f / 32768.0f);
+            const float a = data[index] * kPcmScale;
+            const float b = data[j] * kPcmScale;
             const float sample = a + (b - a) * frac;
 
             // Position is an exact word index plus a float fraction, not a double (the Cortex-M33 has no double unit): the integer

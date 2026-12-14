@@ -614,7 +614,9 @@ private:
         p2_pcm_ = st.p2 == PartialType::kPcm;
         ring_ = st.ring;
         const int ns = (st.p1 == PartialType::kSynth) + (st.p2 == PartialType::kSynth);
-        ring_gain_ = ns == 2 ? 1.46f : (ns == 1 ? 1.33f : 1.0f);
+        // fm1-d50: with the PCM partials 2.4 dB down (kPcmScale) the products with PCM in them come back up: one PCM 1.33 -> 1.63,
+        // PCM x PCM 1.0 -> 1.58 (the VST's ring alone, partial 1 muted, structures 4 / 5 / 7: -1.9 / -1.6 / -4.0 dB short before).
+        ring_gain_ = ns == 2 ? 1.46f : (ns == 1 ? 1.63f : 1.58f);
         // The firmware's balance curve (EPROM bank code 0xB450): the
         // quieter side falls linearly to zero, the louder side RISES from
         // the 80/80 center to 100 at full tilt -- a +2 dB emphasis the
