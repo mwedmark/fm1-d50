@@ -282,7 +282,7 @@ public:
         {
             float pwq = pw255_ + mod.pw * 255.0f;
             if (pwq < 0.0f) pwq = 0.0f;
-            if (pwq > 255.0f) pwq = 255.0f;
+            if (pwq > 448.0f) pwq = 448.0f;
             if (mod_primed_ && cv == last_cv_ && pwq == last_pw_ && mod.pitch == last_pitch_) {
                 if (res_on_) res_half_ = -1;
                 return;
@@ -333,7 +333,7 @@ public:
         // pulse would put even harmonics within a dB of the fundamental).
         float pw = pw255_ + mod.pw * 255.0f;
         if (pw < 0.0f) pw = 0.0f;
-        if (pw > 255.0f) pw = 255.0f;
+        if (pw > 448.0f) pw = 448.0f;
         // The chip's pulse law, calibrated on Roland's D-50 VST with one
         // square partial, dry: panel 0/25/50/75 give duties of 50/25/12.5/
         // 6.25 % -- the spectral nulls sit at h4, h8 and h16 -- and panel
@@ -345,8 +345,11 @@ public:
         // firmware writes T[panel] + velocity straight into the register
         // (IC25 0x07E6-0x0805, 0x072A), so the register IS the panel scale.
         // Until 03.09.2026 panel 1..50 were all squares here.
-        pulse_frac_ = pw < 192.0f ? fast_exp2(-1.0f - pw * (1.0f / 64.0f))
-                                  : 0.0625f;
+        // fm1-d50: and on past panel 75. The VST's square has its first spectral null at h18 / h24 / h31 for panel 80 / 90 / 100
+        // (duty 1/18, 1/24, 1/31: the same halving every 64 register units), not at h16 as the 1/16 floor said; and the PW LFO
+        // carries the register past 255 -- from panel 80 at depth 100 the VST's pulse narrows to 1/52 (register 300), so the
+        // modulated sum is clamped at 448, not at the panel's top.
+        pulse_frac_ = fast_exp2(-1.0f - pw * (1.0f / 64.0f));
         h_frac_ = pulse_frac_ - edge_frac_;
         if (h_frac_ < 0.0f) h_frac_ = 0.0f;
         // The shape's DC: the half-cosine edges average to zero, so the
@@ -357,16 +360,22 @@ public:
         dc_shape_ = h_frac_ > 0.0f ? 2.0f * pulse_frac_ - 1.0f
                                    : 2.0f * edge_frac_ - 1.0f;
         // A narrow pulse keeps its level: Roland's D-50 VST holds a square
-        // within 0.5 dB from duty 0.5 down to the 1/16 floor (a fixed-
-        // amplitude pulse would lose 6.4 dB at the floor, and ours did).
+        // within 0.5 dB from duty 0.5 down to 1/32 at panel 100 (a fixed-
+        // amplitude pulse would lose 6.4 dB at 1/16, and ours did).
         // The sawtooth, a square ring-modulated with its cosine, is flat
         // against the pulse width on both sides and needs nothing.
-        if (spec_.waveform == Waveform::kSquare) {
-            // the pulse the chip actually plays: never narrower than its edge pair
-            const float d = pulse_frac_ > edge_frac_ ? pulse_frac_ : edge_frac_;
-            pw_gain_ = fast_exp2(0.47f * fast_log2(0.25f / (d * (1.0f - d))));   // fm1-d50: no libm pow per block
-        } else {
-            pw_gain_ = 1.0f;
+        // fm1-d50: that holds for the panel width only. What the PW LFO adds on top is compensated a quarter as much: the VST's
+        // square swings h1..h4 by 10.2-10.5 dB peak to peak at base 40 / 60 / 80, depth 100, which the duty swing (read from the
+        // spectral nulls, the same on both sides) gives with 0.24 of the static law, and its sawtooth swings h2..h4 1.3 dB less
+        // than an uncompensated one, the same quarter. The duty is the one the chip plays, never narrower than its edge pair.
+        {
+            const float ps = fast_exp2(-1.0f - pw255_ * (1.0f / 64.0f));
+            const float ds = ps > edge_frac_ ? ps : edge_frac_;
+            const float dm = pulse_frac_ > edge_frac_ ? pulse_frac_ : edge_frac_;
+            const float ls = fast_log2(0.25f / (ds * (1.0f - ds)));
+            const float lm = dm == ds ? ls : fast_log2(0.25f / (dm * (1.0f - dm)));
+            const float g = 0.1128f * (lm - ls) + (spec_.waveform == Waveform::kSquare ? 0.47f * ls : 0.0f);
+            pw_gain_ = g == 0.0f ? 1.0f : fast_exp2(g);   // fm1-d50: no libm pow per block
         }
     }
 
