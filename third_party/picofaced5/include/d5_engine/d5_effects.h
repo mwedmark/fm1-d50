@@ -1046,6 +1046,13 @@ public:
         // close, not a switch: the analog gate has a closing time, and a
         // one-sample cut of a sounding tail reads as a pop.
         float g = 1.0f;
+        if (gate_ > 0 || reverse_ > 0) {
+            // fm1-d50: the gates' two sides share part of their wet (VST impulse responses: L/R correlation 0.28 .. 0.39 on the five
+            // gate and reverse-gate types, 0.00 on every hall and room); each side takes this much of the other's
+            const float t = wl;
+            wl += kGateXmix * wr;
+            wr += kGateXmix * t;
+        }
         if (gate_ > 0) {
             // The gate follows the send, not the note: a gated reverb opens
             // while its input is above the threshold and closes the gate
@@ -1118,6 +1125,10 @@ public:
 private:
     // fm1-d50: the delay types' send, so that their first echo is the dry's level at balance 100 (half of it at 50), as on the VST
     static constexpr float kTapSend = 0.5f;
+#ifndef D5_GATE_XMIX
+#define D5_GATE_XMIX 0.16f
+#endif
+    static constexpr float kGateXmix = D5_GATE_XMIX;
     static constexpr int kPool = 21000;  // floats: 3x1950 allpass, 1050 entrance, 3x4600 combs (up to 20700), or 16.2k tap line
 #ifndef D5_REV_EARLY
 #define D5_REV_EARLY 2.2f
