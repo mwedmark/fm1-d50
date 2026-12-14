@@ -439,8 +439,8 @@ private:
 // tail 0.8 to 2.6 s after the note -- the same metric on both sides; an
 // energy-decay fit from the first 100 ms reads 30 % shorter on this
 // core: Small Hall 1.6 s, Medium Hall 2.9, Large Hall 3.2, Chapel 6.4,
-// Medium Large Room 2.0, Large Room 2.1 (its sides inverted, correlation
-// -0.95); the VST's tail decays alike in every band; the short rooms and the
+// Medium Large Room 2.0, Large Room 2.1 (fm1-d50: its sides read inverted,
+// -0.95, only while the parameters glided; settled, 0.00); the VST's tail decays alike in every band; the short rooms and the
 // gates hide under the source's own 55 dB/s release there, so they only
 // carry an upper bound of about a second. The delay types (mode 3) are
 // fm1-d50's reading of the VST with its lines flushed (a short burst, one
@@ -474,27 +474,35 @@ struct ReverbType {
                             // all types are 0 until a reference gives the first reflection's time. The gates follow the undelayed send.
     float damp = 1.0f;      // fm1-d50 (#9): modes 0..2, the damping of the three tail loops: the Boss chip's filter coefficient times
                             // this (1 = the chip's; above 1 darker, below 1 brighter). Kept where each loop's feedback stays stable.
+    float onset_ms = -1.0f; // fm1-d50: modes 0..2, the first arrival of the wet (VST: 5 ms bins of the impulse response): the room's
+                            // entrance is tapped there instead of at its end (22 ms room, 30 ms hall); < 0: the end
+    float early = 1.0f;     // fm1-d50: modes 0..2, the early part's gain over kEarlyMix
+    bool cluster = false;   // fm1-d50: mode 3, a diffuse cluster instead of an echo (the VST's slap backs): the send tap_l_ms late
+                            // through two allpasses into a 37 ms loop at fb, read at two taps a side; plus one early
+                            // reflection a side at er_l_ms / er_r_ms, echo times the send
+    float er_l_ms = 0.0f;
+    float er_r_ms = 0.0f;
 };
 
 inline constexpr ReverbType kReverbTypes[32] = {
-    {1, 1, 1.23f,   0,   0, 0.0f,   0.0f,   0.0f, 0.3550f}, //  1 Small Hall   (VST late tail 1.6 s)
-    {1, 6, 0.85f,   0,   0, 0.0f,   0.0f,   0.0f, 0.4680f}, //  2 Medium Hall  (VST late tail 2.9 s)
-    {1, 5, 0.89f,   0,   0, 0.0f,   0.0f,   0.0f, 0.4830f}, //  3 Large Hall   (VST late tail 3.2 s)
-    {1, 5, 0.95f,   0,   0, 0.0f,   0.0f,   0.0f, 0.5620f}, //  4 Chapel       (VST late tail 6.4 s)
-    {0, 0, 1.26f,   0,   0, 0.0f,   0.0f,   0.0f, 0.0000f}, //  5 Box
-    {2, 2, 1.02f,   0,   0, 0.0f,   0.0f,   0.0f, 0.0000f}, //  6 Small Metal Room (plate ring)
-    {0, 1, 1.20f,   0,   0, 0.0f,   0.0f,   0.0f, 0.0000f}, //  7 Small Room   (T60 0.9)
-    {0, 3, 1.00f,   0,   0, 0.0f,   0.0f,   0.0f, 0.3000f}, //  8 Medium Room  (VST: under the 55 dB/s source; 1.0 s)
-    {1, 2, 1.15f,   0,   0, 0.0f,   0.0f,   0.0f, 0.4000f}, //  9 Medium Large Room (VST late tail 2.0 s)
-    {0, 3, 0.92f,   0,   0, 0.0f,   0.0f,   0.0f, 0.4450f, 1.0f, -1.0f}, // 10 Large Room (VST late tail 2.1 s, sides inverted, corr -0.95)
+    {1, 1, 1.23f, 0, 0, 0.0f, 0.0f, 0.0f, 0.3550f, 1.0f, 1.0f, false, 0.0f, 1.0f, 12.0f, 0.70f}, //  1 Small Hall   (VST late tail 1.6 s)
+    {1, 6, 0.85f, 0, 0, 0.0f, 0.0f, 0.0f, 0.4680f, 1.0f, 1.0f, false, 0.0f, 1.0f, 7.0f, 1.00f}, //  2 Medium Hall  (VST late tail 2.9 s)
+    {1, 5, 0.89f, 0, 0, 0.0f, 0.0f, 0.0f, 0.4830f, 1.0f, 1.0f, false, 0.0f, 1.0f, 7.0f, 0.91f}, //  3 Large Hall   (VST late tail 3.2 s)
+    {1, 5, 0.95f, 0, 0, 0.0f, 0.0f, 0.0f, 0.5620f, 1.0f, 1.0f, false, 0.0f, 1.0f, 12.0f, 0.69f}, //  4 Chapel       (VST late tail 6.4 s)
+    {0, 0, 0.76f, 0, 0, 0.0f, 0.0f, 0.0f, 0.1200f, 1.0f, 1.0f, false, 0.0f, 1.0f, 1.0f, 2.67f}, //  5 Box
+    {2, 2, 0.56f, 0, 0, 0.0f, 0.0f, 0.0f, 0.3800f, 1.0f, 1.0f, false, 0.0f, 1.0f, 7.0f, 3.30f}, //  6 Small Metal Room (plate ring)
+    {0, 1, 0.79f, 0, 0, 0.0f, 0.0f, 0.0f, 0.0000f, 1.0f, 1.0f, false, 0.0f, 1.0f, 12.0f, 1.85f}, //  7 Small Room   (T60 0.9)
+    {0, 3, 1.00f, 0, 0, 0.0f, 0.0f, 0.0f, 0.3000f, 1.0f, 1.0f, false, 0.0f, 1.0f, 12.0f, 0.80f}, //  8 Medium Room  (VST: under the 55 dB/s source; 1.0 s)
+    {1, 2, 1.15f, 0, 0, 0.0f, 0.0f, 0.0f, 0.4000f, 1.0f, 1.0f, false, 0.0f, 1.0f, 7.0f, 0.81f}, //  9 Medium Large Room (VST late tail 2.0 s)
+    {0, 3, 0.92f, 0, 0, 0.0f, 0.0f, 0.0f, 0.4450f, 1.0f, 1.0f, false, 0.0f, 1.0f, 7.0f, 0.46f}, // 10 Large Room (VST late tail 2.1 s; L/R correlation 0.00 with settled parameters)
     {3, 0, 1.00f, 113.7f, 112.6f, 0.00f, 0.0f, 0.0f, 0.0000f, 1.00f}, // 11 Single Delay (VST: left 113.7, right 112.6, no repeat)
     {3, 0, 1.00f, 179.9f, 180.1f, 0.09f, 0.0f, 0.0f, 0.0000f, 0.30f, 1.0f, true}, // 12 Cross Delay (VST: R 180.1, L 360.0 x0.30, R 540 x0.09)
     {3, 0, 1.00f, 225.0f, 225.1f, 0.13f, 0.0f, 0.0f, 0.0000f, 0.36f, 1.0f, true}, // 13 Cross Delay (VST: R 225.1, L 450.1 x0.36, R 675 x0.13)
     {3, 0, 1.00f, 297.0f, 148.6f, 0.19f, 0.0f, 0.0f, 0.0000f, 0.75f, 1.0f, true}, // 14 Cross Delay (VST: R 148.6, L 445.6 x0.75, R 594 x0.19)
-    {1, 3, 1.05f,   0,   0, 0.0f, 200.0f,   0.0f, 0.0000f}, // 15 Short Gate (200 ms)
+    {1, 3, 1.05f, 0, 0, 0.0f, 200.0f, 0.0f, 0.0000f, 1.0f, 1.0f, false, 0.0f, 1.0f, 22.0f}, // 15 Short Gate (200 ms)
     {1, 3, 1.05f,   0,   0, 0.0f, 480.0f,   0.0f, 0.0000f}, // 16 Long Gate (480 ms)
-    {1, 5, 0.89f,   0,   0, 0.0f,   0.0f,   0.0f, 0.5000f, 1.0f, 1.0f, false, 0.0f, 0.85f}, // 17 Bright Hall (2.7 s, easier damping x0.85)
-    {1, 6, 0.80f,   0,   0, 0.0f,   0.0f,   0.0f, 0.4600f, 1.0f, 1.0f, false, 0.0f, 1.25f}, // 18 Large Cave (dark: loop damping x1.25, T60 4.4; fb < 0.53 or it rings)
+    {1, 5, 0.89f, 0, 0, 0.0f, 0.0f, 0.0f, 0.5000f, 1.0f, 1.0f, false, 0.0f, 0.85f, 22.0f, 0.95f}, // 17 Bright Hall (2.7 s, easier damping x0.85)
+    {1, 6, 0.80f, 0, 0, 0.0f, 0.0f, 0.0f, 0.4600f, 1.0f, 1.0f, false, 0.0f, 1.25f, 1.0f, 0.84f}, // 18 Large Cave (dark: loop damping x1.25, T60 4.4; fb < 0.53 or it rings)
     {2, 5, 0.77f,   0,   0, 0.0f,   0.0f,   0.0f, 0.0000f}, // 19 Steel Pan (plate, metallic)
     {3, 0, 1.00f, 248.0f, 12.3f, 0.50f, 0.0f, 0.0f, 0.0000f, 0.50f}, // 20 Delay (VST: L 248.5 x0.5 and repeats x0.5; R 12.3 x1 then the same)
     {3, 0, 1.00f, 343.2f, 337.6f, 0.31f, 0.0f, 0.0f, 0.0000f, 1.00f}, // 21 Delay (VST: L 343.2, R 337.6, repeats x0.31)
@@ -504,9 +512,12 @@ inline constexpr ReverbType kReverbTypes[32] = {
     {1, 4, 0.98f,   0,   0, 0.0f, 300.0f,   0.0f, 0.0000f}, // 25 Gate Reverb
     {1, 4, 0.98f,   0,   0, 0.0f,   0.0f, 360.0f, 0.0000f}, // 26 Reverse Gate (360 ms)
     {1, 4, 0.98f,   0,   0, 0.0f,   0.0f, 480.0f, 0.0000f}, // 27 Reverse Gate (480 ms)
-    {3, 0, 1.20f,  80,   0, 0.00f,  0.0f,   0.0f, 0.0000f,  0.50f}, // 28 Slap Back (short)
-    {3, 0, 1.20f, 160,   0, 0.00f,  0.0f,   0.0f, 0.0000f,  0.50f}, // 29 Slap Back (mid)
-    {3, 0, 1.20f, 240,   0, 0.00f,  0.0f,   0.0f, 0.0000f,  0.50f}, // 30 Slap Back (long)
+    // 28-30 Slap Back (fm1-d50, VST: no single echo but a diffuse cluster that starts 170 / 160 / 150 ms after the note, peaks 50 /
+    // 20 / 50 ms later and falls 20 / 11 / 4 dB per 100 ms, L/R correlation 0.00, its energy within 2 dB of the dry's; one or two
+    // reflections 6..28 ms first, 6..15 dB under the cluster's peak)
+    {3, 0, 0.62f, 170,   0, 0.50f,  0.0f,   0.0f, 0.0000f,  0.13f, 1.0f, false, 0.0f, 1.0f, -1.0f, 1.0f, true,  2.0f,  3.0f}, // 28 Slap Back (short)
+    {3, 0, 0.64f, 160,   0, 0.66f,  0.0f,   0.0f, 0.0000f,  0.27f, 1.0f, false, 0.0f, 1.0f, -1.0f, 1.0f, true,  7.1f,  6.3f}, // 29 Slap Back (mid)
+    {3, 0, 0.50f, 150,   0, 0.84f,  0.0f,   0.0f, 0.0000f,  0.38f, 1.0f, false, 0.0f, 1.0f, -1.0f, 1.0f, true, 11.8f, 10.5f}, // 30 Slap Back (long)
     {1, 7, 0.65f,   0,   0, 0.0f,   0.0f,   0.0f, 0.0000f}, // 31 Twisted Space (T60 ~14 s)
     {1, 6, 0.84f,   0,   0, 0.0f,   0.0f,   0.0f, 0.5600f}, // 32 Space (6.2 s)
 };
@@ -539,7 +550,9 @@ struct ReverbSpec {
 using ReverbSample = int16_t;
 inline float reverb_load(ReverbSample s) { return static_cast<float>(s) * (1.0f / D5_REVERB_SCALE); }
 inline ReverbSample reverb_store(float v) {
-    const float x = v * D5_REVERB_SCALE + (v < 0.0f ? -0.5f : 0.5f);
+    // fm1-d50: truncated toward zero, not rounded: rounding let the comb loops hold a limit cycle at -74 dBFS for ever after a note
+    // (Box, a short burst: the VST silent after 0.5 s, this flat), which also kept the idle test below from ever stopping the reverb
+    const float x = v * D5_REVERB_SCALE;
     return static_cast<ReverbSample>(x > 32767.0f ? 32767 : (x < -32767.0f ? -32767 : static_cast<int>(x)));
 }
 #else
@@ -740,6 +753,20 @@ public:
             sr_scale_ = scale;
             // fm1-d50: the tap positions, which process() computed from floats every sample
             tap_entr_ = static_cast<int>(m.comb_sizes[0] * scale) - 1;
+            if (t.onset_ms >= 0.0f) {
+                const int on = static_cast<int>(t.onset_ms * 0.001f * sr);
+                tap_entr_ = on < 1 ? 1 : (on < tap_entr_ ? on : tap_entr_);
+            }
+            early_ = kEarlyMix * t.early;
+            // fm1-d50: the right side's early part, the left's before its last allpass, delayed 0.6 of that allpass
+            // (no lag of the left's impulse response): in the words after the second allpass, which nothing else uses
+            rdel_n_ = static_cast<int>(m.all_sizes[2] * scale * 0.6f);
+            {
+                const int off = 1950 + static_cast<int>(m.all_sizes[1] * scale) + 2;
+                if (rdel_n_ > 3900 - off - 4) rdel_n_ = 3900 - off - 4;
+                rdel_.bind(slot(off, rdel_n_ + 2), rdel_n_ + 2);
+                rdel_.clear();
+            }
             for (int k = 0; k < 3; ++k) {
                 tap_ol_[k] = static_cast<int>(m.out_l[k] * scale) - 1;
                 tap_or_[k] = static_cast<int>(m.out_r[k] * scale) - 1;
@@ -753,6 +780,22 @@ public:
             tap_l_own_ = tap_l_;
             tap_r_own_ = tap_r_;
             cross_ = t.cross;
+            cluster_ = t.cluster;
+            if (cluster_) {
+                // the send line in the first segment, as long as the cluster's delay; the allpasses and the loop in the second
+                int need = tap_l_ + 2;
+                tap_line_.bind(slot(0, need), need);
+                tap_line_.clear();
+                er_l_ = static_cast<int>(t.er_l_ms * 0.001f * sr) + 1;
+                er_r_ = static_cast<int>(t.er_r_ms * 0.001f * sr) + 1;
+                const float sc = sr / 32000.0f;
+                cl_ap_[0].bind(slot(11500, 260), static_cast<int>(241 * sc));
+                cl_ap_[1].bind(slot(11800, 110), static_cast<int>(97 * sc));
+                cl_n_ = static_cast<int>(1184 * sc);
+                cl_line_.bind(slot(12000, cl_n_ + 2), cl_n_ + 2);
+                cl_line_.clear();
+                return;
+            }
             cross_r_ = 0.0f;
             if (cross_) {
                 // two lines, one a side, each as long as its delay: the left in the first segment, the right in the second
@@ -890,7 +933,12 @@ public:
             float link = entr_.out_at(tap_entr_);
             link = ap_[0].process(link);
             link = ap_[1].process(link);
-            const float early_r = link;
+            // fm1-d50: the right early part is the left's input to its last allpass, delayed 0.6 of that allpass: no lag where the
+            // left's impulse response has a tap, so the two sides' early parts no longer correlate (VST: L/R correlation 0.00 .. 0.05 on
+            // every hall and room; before, 0.14 .. 0.37 here, the early parts sharing two of their three allpasses at lag 0)
+            rdel_.put(link);
+            rdel_.next();
+            const float early_r = rdel_.at(rdel_n_ + 1);
             link = ap_[2].process(link);
             const float out_l1 = comb_[0].out_at(tap_ol_[0]);
             for (int c = 0; c < 3; ++c) comb_[c].process(link);
@@ -905,15 +953,23 @@ public:
             // input: after three allpasses on the left, two on the right.
             wl = kTailMix * (1.5f * (out_l1 + comb_[1].out_at(tap_ol_[1] + 1))
                              + comb_[2].out_at(tap_ol_[2] + 1))
-               + kEarlyMix * link;
+               + early_ * link;
             wr = kTailMix * (1.5f * (comb_[0].out_at(tap_or_[0] + 1)
                                      + comb_[1].out_at(tap_or_[1] + 1))
                              + comb_[2].out_at(tap_or_[2] + 1))
-               + kEarlyMix * early_r;
-            // A type with an inverted right side sends the same wet to both
-            // outputs (the VST's Large Room: L/R correlation -0.95); the
-            // chip's own tap pairs are decorrelated and would stay so.
-            if (pol_r_ < 0.0f) wr = wl;
+               + early_ * early_r;
+        } else if (cluster_) {
+            const float xt = kTapSend * send;
+            tap_line_.put(xt);
+            tap_line_.next();
+            float d = cl_ap_[0].process(tap_line_.at(tap_l_));
+            d = cl_ap_[1].process(d);
+            const float loop = cl_line_.at(cl_n_);
+            cl_line_.put(d + tap_fb_ * loop);
+            cl_line_.next();
+            // two taps a side inside the loop, none shared and none at a lag the other side reads
+            wl = kClusterGain * (cl_line_.at(1 + cl_n_ * 29 / 100) - cl_line_.at(1 + cl_n_ * 83 / 100)) + echo_ * tap_line_.at(er_l_);
+            wr = kClusterGain * (cl_line_.at(1 + cl_n_ * 47 / 100) - cl_line_.at(1 + cl_n_ * 11 / 100)) + echo_ * tap_line_.at(er_r_);
         } else if (cross_) {
             // fm1-d50 (#9): the ping-pong. The left line takes the send and the right line's echo, the right line the left's: the echoes
             // come left (T), right (2T), left (3T) .., each one fb under the last; the right side also passes the send direct, as before.
@@ -1052,6 +1108,9 @@ private:
 #endif
     ReverbAllpass ap_[3];
     ReverbLine pre_;                      // fm1-d50 (#9): the pre-delay's line
+    ReverbLine rdel_;                     // fm1-d50: the right early part's delay
+    int rdel_n_ = 0;
+    float early_ = 1.0f;
     int pre_n_ = 0;                       // its delay in samples, 0: none
     float damp_ = 1.0f;
     ReverbEntrance entr_;
@@ -1060,6 +1119,11 @@ private:
     ReverbLine tap_line_;
     ReverbLine tap_line2_;                // fm1-d50: the right line of a ping-pong (cross_)
     bool cross_ = false;
+    bool cluster_ = false;              // fm1-d50: the slap backs' cluster (ReverbType::cluster)
+    int er_l_ = 0, er_r_ = 0, cl_n_ = 0;
+    ReverbAllpass cl_ap_[2];
+    ReverbLine cl_line_;
+    static constexpr float kClusterGain = 1.0f;
     float cross_r_ = 0.0f;              // the left line's last echo, fed back to the right
     int tap_entr_ = 0, tap_ol_[3] = {0, 0, 0}, tap_or_[3] = {0, 0, 0};
     int tap_l_ = 0, tap_r_ = 0;
