@@ -540,7 +540,7 @@ inline D5_REVERB_TABLE_CONST ReverbType kReverbTypes[32] = {
     {0, 3, 0.868f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.3413f, 1.00f, 1.00f, false, 0.00f, 1.06f, 14.00f, 1.38f, false, 0.00f, 0.00f, 0.00f, 0.989f}, //  8 Medium Room  (VST: under the 55 dB/s source; 1.0 s)
     {1, 2, 0.699f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4622f, 1.00f, 1.00f, false, 0.00f, 0.83f, 7.00f, 1.42f, false, 0.00f, 0.00f, 0.00f, 1.000f}, //  9 Medium Large Room (VST late tail 2.0 s)
     {0, 3, 1.349f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4375f, 1.00f, 1.00f, false, 0.00f, 1.07f, 7.00f, 0.32f, false, 0.00f, 0.00f, 0.00f, 0.966f}, // 10 Large Room (VST late tail 2.1 s; L/R correlation 0.00 with settled parameters)
-    {3, 0, 1.00f, 113.7f, 112.6f, 0.00f, 0.0f, 0.0f, 0.0000f, 1.00f}, // 11 Single Delay (VST: left 113.7, right 112.6, no repeat)
+    {3, 0, 1.00f, 113.7f, 112.6f, 0.027f, 0.0f, 0.0f, 0.0000f, 1.00f}, // 11 Single Delay (VST: left 113.7, right 112.6; the repeats 31 dB down each)
     {3, 0, 1.00f, 179.9f, 180.1f, 0.09f, 0.0f, 0.0f, 0.0000f, 0.30f, 1.0f, true}, // 12 Cross Delay (VST: R 180.1, L 360.0 x0.30, R 540 x0.09)
     {3, 0, 1.00f, 225.0f, 225.1f, 0.13f, 0.0f, 0.0f, 0.0000f, 0.36f, 1.0f, true}, // 13 Cross Delay (VST: R 225.1, L 450.1 x0.36, R 675 x0.13)
     {3, 0, 1.00f, 297.0f, 148.6f, 0.19f, 0.0f, 0.0f, 0.0000f, 0.75f, 1.0f, true}, // 14 Cross Delay (VST: R 148.6, L 445.6 x0.75, R 594 x0.19)
