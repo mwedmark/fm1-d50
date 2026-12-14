@@ -131,9 +131,10 @@ static PLAT_RAM_CODE uint32_t resample(int32_t *lr, uint32_t n, uint32_t at, int
             sl += xl[k] * c[k];
             sr += xr[k] * c[k];
         }
-        /* Q23, then MASTER (Q12) without leaving 32 bits: Q18 times Q12 */
-        lr[2 * j] = ((sat24(sl >> 6) >> 5) * gain) >> 7;
-        lr[2 * j + 1] = ((sat24(sr >> 6) >> 5) * gain) >> 7;
+        /* Q23, then MASTER (Q12) times APP_USB_BOOST without leaving 32 bits: Q17 times Q12 * 3. Up to 3 * 2^23: the USB tap clamps it
+         * to 16 bits, the speaker's MASTER (APP_GAIN, a third) brings it back under 2^23 */
+        lr[2 * j] = ((sat24(sl >> 6) >> 6) * (gain * (int32_t)APP_USB_BOOST)) >> 6;
+        lr[2 * j + 1] = ((sat24(sr >> 6) >> 6) * (gain * (int32_t)APP_USB_BOOST)) >> 6;
     }
     return at;
 }
@@ -781,6 +782,7 @@ static int int_step(void)
 static int bound;                            /* the D-50's data found and the engine started */
 void app_init(void)
 {
+    plat_usb_audio_full(1);                  /* the USB recording at full level whatever MASTER says (app.h APP_USB_BOOST) */
     settings_load();
     int_pick();                              /* the internal memory kept (#22): bank 0 from it, when there is one */
     d50_internal_from(int_reader);
