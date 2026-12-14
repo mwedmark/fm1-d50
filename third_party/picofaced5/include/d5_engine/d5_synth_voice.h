@@ -188,6 +188,12 @@ public:
         pw255_ = pw255 < 0.0f ? 0.0f : (pw255 > 255.0f ? 255.0f : pw255);
         res_ = spec.resonance * 30.0f + 1.0f;              // chip range 1..31
         res_amp_ = fast_exp2(1.0f - (32.0f - res_) * 0.25f);
+        // fm1-d50: Roland's D-50 VST rings 3.7-4.6 dB under munt's law up to resonance 26 and meets it at 30, where both
+        // self-oscillate (saw, cutoff 50, note 36: peak +7.1 / +19.8 / +25.4 / +28.0 / +36.0 dB at 10 / 20 / 24 / 26 / 30).
+        {
+            const float up = res_ > 27.0f ? (res_ - 27.0f) * 0.25f : 0.0f;
+            res_amp_ *= 0.63f + 0.37f * (up > 1.0f ? 1.0f : up);
+        }
         static constexpr float kDecayFactors[8] = {31, 16, 12, 8, 5, 3, 2, 1};
         res_decay_f_ = kDecayFactors[static_cast<int>(res_) >> 2 > 7
                                          ? 7 : static_cast<int>(res_) >> 2];
@@ -246,7 +252,11 @@ public:
             cv += static_cast<float>(D5_TVF_BASE_OFFSET);
             if (cv < 128.0f) cv = 128.0f;
         }
-        if (cv > kCutoffCeiling) cv = kCutoffCeiling;       // the chip's clamp
+        // fm1-d50: the ceiling holds the envelope's excursions, not the static base, which the ROM's key-following cap (note_on)
+        // already bounds: Roland's D-50 VST plays a cutoff-100 saw at note 24 bright to 8 kHz (4-8 kHz 13-24 dB above the flat
+        // 218 here), and at note 72 darker than 218 (-1.6 / -3.6 dB at 6 / 8 kHz), as the cap (264 .. 200) puts it.
+        const float ceiling = base_cv_ > kCutoffCeiling ? base_cv_ : kCutoffCeiling;
+        if (cv > ceiling) cv = ceiling;                     // the chip's clamp
         cv += mod.cutoff * 100.0f;
         if (cv > kCutoffMax) cv = kCutoffMax;
         // fm1-d50: a held note with nothing moving (sustain, no LFO on pitch, cutoff or pulse width) asks for the same constants every
@@ -508,7 +518,7 @@ private:
 #define D5_CUTOFF_CEILING 218.0f
 #endif
     static constexpr float kCutoffCeiling = D5_CUTOFF_CEILING;
-    static constexpr float kCutoffMax = 240.0f;   // munt's LA32 cutoff range
+    static constexpr float kCutoffMax = 272.0f;   // fm1-d50: munt's LA32 range is 240; the D-50's key-following cap reaches 264 at C1
     float edge_frac_ = 0.5f;       // cosine edge as fraction of the period
     float inv_edge_ = 2.0f;        // 1/edge_frac_, a block constant
     float pulse_frac_ = 0.5f;
