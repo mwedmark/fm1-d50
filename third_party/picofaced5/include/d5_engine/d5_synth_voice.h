@@ -138,7 +138,15 @@ public:
         // 22 and 15. The base register itself is one unit per unit
         // (2 * panel + 54 lands where the VST's cutoff sweep lands), so the
         // factor belongs to the envelope path alone.
-        env_units_ = 2.0f * spec.tvf_env_depth * 100.0f * (109.0f / 64.0f)
+        // fm1-d50: one cutoff unit per unit after all, as the byte says. Read on the VST with each side's own static map (the
+        // static cutoff whose harmonic profile matches the sustained envelope, saw, note 48, KF 0): depth 20 / 40 / 70 / 100 at
+        // velocity range 0 move the cutoff 6 / 12 / 24 / 32 panel steps there (vel 20 and 127 alike), 0.33 a step per depth unit,
+        // and range 25 / 75 / 100 at vel 127 and 100 at vel 40 / 64 / 100 follow the 109 + vel*sens/64 - sens term above within
+        // 2 steps. The doubled byte (Arco Strings, 2 units) swung 14 / 26 / 48 there.
+#ifndef D5_TVF_ENV_SCALE
+#define D5_TVF_ENV_SCALE 1.0f
+#endif
+        env_units_ = D5_TVF_ENV_SCALE * spec.tvf_env_depth * 100.0f * (109.0f / 64.0f)
                      * velTerm * (100.0f / 256.0f) * 0.01f;
         // env_units_ is "chip units per unit of envelope level" -- the
         // Env5 output 0..1 scales it below.
