@@ -78,6 +78,21 @@ public:
         rate_ = f / kPcmPitchRefHz;
         rate_ *= sample_rate > 0.0f ? (32000.0f / sample_rate) : 1.0f;
         rate_ *= detune;
+        // fm1-d50: the chip's address step has 8 fractional bits and comes out of its pitch table 4.5 cents under the exact
+        // rate. Roland's D-50 VST, PCM wave 61 at notes 24..96 against this engine: +4..6 cents at the top, +12 at note 48 and
+        // up to +27 at notes 24..38 in a pattern that repeats by octave below note 48; the truncation of rate x 2^-4.5/1200 to
+        // 1/256 predicts every note within 0.55 cents on average.
+        {
+            // F# and A sit a little higher in its table (notes 54 / 66 / 78 one step over, 81 one step): 3.8 and 4.0 cents
+            static constexpr float kTrim[12] = {0.997404f, 0.997404f, 0.997404f, 0.997404f, 0.997404f, 0.997404f,
+                                                0.997808f, 0.997404f, 0.997404f, 0.997692f, 0.997404f, 0.997404f};
+            int k = static_cast<int>(note + 0.5f) % 12;
+            rate_ *= kTrim[k < 0 ? k + 12 : k];
+        }
+        {
+            const int q = static_cast<int>(rate_ * 256.0f);
+            rate_ = static_cast<float>(q < 1 ? 1 : q) * (1.0f / 256.0f);
+        }
         sr_ = sample_rate;
         env_.start(env, sample_rate);
     }
