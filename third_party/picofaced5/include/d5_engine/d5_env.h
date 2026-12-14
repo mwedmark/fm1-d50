@@ -458,9 +458,13 @@ private:
             const float to = to_zero ? z : (target < kFloor ? kFloor : target);
             coast_ = to_zero && spec_.zero > 0.0f;
             to_zero_ = to_zero || target < kFloor * 0.5f;   // fm1-d50: a low level held on purpose (the TVA floor) is no silence
-            if (coast_ && target <= 0.0f && spec_.zr[seg] > 0.0f && from <= to * 1.001f) {   // at chip zero, sustain 0: fall at the byte's rate
+            // At chip zero already, heading for silence: fall at the byte's rate (a release by its own rate law -- the VST
+            // releases a note held at chip zero at T5 45 in 0.4 s, the same slope as from sustain 20, where the empty distance
+            // cut it in one sample).
+            const float zrate = spec_.r[seg] > 0.0f ? spec_.r[seg] : spec_.zr[seg];
+            if (coast_ && target <= 0.0f && zrate > 0.0f && from <= to * 1.001f) {
                 level_ = from; remaining_ = 0; step_ = 0.0f;
-                factor_ = fast_exp2(-spec_.zr[seg] * (0.16609640f / sr_));   // 10^(-zr / 20 / sr)
+                factor_ = fast_exp2(-zrate * (0.16609640f / sr_));   // 10^(-rate / 20 / sr)
                 return;
             }
             if (spec_.r[seg] > 0.0f) {
