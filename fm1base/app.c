@@ -131,10 +131,10 @@ static PLAT_RAM_CODE uint32_t resample(int32_t *lr, uint32_t n, uint32_t at, int
             sl += xl[k] * c[k];
             sr += xr[k] * c[k];
         }
-        /* Q23, then MASTER (Q12) times APP_USB_BOOST without leaving 32 bits: Q17 times Q12 * APP_USB_BOOST. Up to APP_USB_BOOST * 2^23: the USB tap clamps it
-         * to 16 bits, the speaker's MASTER (APP_GAIN, divided by the boost) brings it back under 2^23 */
-        lr[2 * j] = ((sat24(sl >> 6) >> 6) * (gain * (int32_t)APP_USB_BOOST)) >> 6;
-        lr[2 * j + 1] = ((sat24(sr >> 6) >> 6) * (gain * (int32_t)APP_USB_BOOST)) >> 6;
+        /* Q23, then MASTER (Q12) times APP_USB_BOOST (the caller folds it into gain) without leaving 32 bits: Q17 times under 2^13.
+         * Up to x1.75 of 2^23: the USB tap clamps it to 16 bits, the speaker's MASTER (APP_GAIN, divided by the boost) brings it back */
+        lr[2 * j] = ((sat24(sl >> 6) >> 6) * gain) >> 6;
+        lr[2 * j + 1] = ((sat24(sr >> 6) >> 6) * gain) >> 6;
     }
     return at;
 }
@@ -305,7 +305,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     }
     at = position;
     if (silent < RS_HISTORY + m) {
-        at = PLAT_FAR(resample)(lr, n, at, gain);
+        at = PLAT_FAR(resample)(lr, n, at, (gain * (int32_t)APP_USB_BOOST) >> 4);
     } else {
         for (j = 0; j < 2u * n; j++)
             lr[j] = 0;
