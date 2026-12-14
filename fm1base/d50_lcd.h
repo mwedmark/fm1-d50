@@ -195,15 +195,15 @@ static void lcd_message(const char *a, const char *b)
 
 /* The edit pages (issue #31, the first of #8): the firmware's title (16 characters, 0xF940 on) above its parameters line, each value in the
  * template's three $ columns from a byte of the patch block. The title line's layout (the patch number at the right) is ours. */
-enum { LCD_PAGE_PLAY, LCD_PAGE_OUTPUT, LCD_PAGE_CHASE, LCD_PAGE_EQ, LCD_PAGE_CHORUS, LCD_PAGE_MIDI, LCD_PAGE_TRANSFER, LCD_PAGE_SETUP,
-       LCD_PAGES, LCD_PAGE_TUNE = LCD_PAGES };                                               /* (the tune page is SEL's, not EDIT's: #54) */
+enum { LCD_PAGE_PLAY, LCD_PAGE_OUTPUT, LCD_PAGE_CHASE, LCD_PAGE_EQ, LCD_PAGE_CHORUS, LCD_PAGE_FILTER, LCD_PAGE_MIDI, LCD_PAGE_TRANSFER, LCD_PAGE_SETUP,
+       LCD_PAGES, LCD_PAGE_TUNE = LCD_PAGES };                                               /* (the tune page is SEL's, not EDIT's: #54; Filter is ours) */
 enum { LCD_SHOW_NUM, LCD_SHOW_NUM1, LCD_SHOW_CHASE, LCD_SHOW_ONOFF, LCD_SHOW_CONTROL, LCD_SHOW_STORE,   /* the value; the value + 1; the
                                                                                         * chase mode's name; ON or OFF; MIDI-1's Control (#60:
                                                                                         * 0x7CB6, 6 each); Auto or SAVE (#22) */
        LCD_SHOW_LF, LCD_SHOW_HF, LCD_SHOW_HQ, LCD_SHOW_GAIN,     /* the EQ's (#8): its low and high frequency and Q from the firmware's tables
                                                                   * (0x7B1D), a gain 0..24 as -12..+12 */
        LCD_SHOW_CURVE };                                          /* the keys' velocity curve (#93): 0..10 as -5..+5 */
-enum { LCD_OWN_PATCH, LCD_OWN_MIDI, LCD_OWN_SETUP, LCD_OWN_TONE };   /* whose the values are: the patch block's, app.c's (lcd_page_screen
+enum { LCD_OWN_PATCH, LCD_OWN_MIDI, LCD_OWN_SETUP, LCD_OWN_TONE, LCD_OWN_FILTER };   /* LCD_OWN_FILTER: ours, the all-partials macro (reads upper partial 1). whose the values are: the patch block's, app.c's (lcd_page_screen
                                                                       * own[]), or the selected tone's common block (own, its 64 bytes) */
 typedef struct {
     uint8_t byte, lo, hi, col, show;                      /* the patch block's byte, its range, its column on the lower line, how shown */
@@ -230,6 +230,11 @@ static const lcd_page_t lcd_pages[LCD_PAGES] = {
     {"Chorus Edit", "Type$$$ Rate$$$ Dpth$$$  Bal$$$", 4,
      {{42, 0, 7, 4, LCD_SHOW_NUM1}, {43, 0, 100, 12, LCD_SHOW_NUM}, {44, 0, 100, 20, LCD_SHOW_NUM}, {45, 0, 100, 28, LCD_SHOW_NUM}},
      LCD_OWN_TONE},
+    /* Filter macro (ours; the D-50 has no such page). K1 the TVF Cutoff, K2 the Resonance, each knob step applied to ALL FOUR partials at
+     * once (upper 1, upper 2, lower 1, lower 2: app.c page_edit's LCD_OWN_FILTER), so a patch keeps its own filter balance while the two
+     * knobs sweep it. The readout is the upper partial 1's value; they move together. Cutoff 0..100 (partial byte 13), Reso 0..30 (byte 14). */
+    {"Filter Edit", "Cutoff$$$           Reso$$$", 2,
+     {{13, 0, 100, 6, LCD_SHOW_NUM}, {14, 0, 30, 24, LCD_SHOW_NUM}}, LCD_OWN_FILTER},
     /* the MIDI settings (issue #51), not the patch's: the basic channel (also the SysEx device ID), omni, MIDI-1's Control (#60:
      * B.CH, G.CH, MdeOff; "Ctrl" for the room) and Local (#67). The title is the firmware's (0xF900's list); the line is ours, K1 to K4
      * left to right */
@@ -250,7 +255,7 @@ static void lcd_page_screen(uint32_t page, char memory, uint32_t program, const 
     static const char eq_q[] = "0.30.50.71.01.42.03.04.26.0";
     static const char eq_f[] = "63 74 88 105125150175210250300350420500600700840" "1.01.21.41.72.02.42.83.44.04.85.76.78.09.5";
     const lcd_page_t *g = &lcd_pages[page];
-    const uint8_t *pb = g->own ? own : p + 6u * 64u;
+    const uint8_t *pb = g->own == LCD_OWN_FILTER ? p : g->own ? own : p + 6u * 64u;   /* FILTER reads upper partial 1 (offset 0): bytes 13/14 */
     char t[4];
     uint32_t i;
     lcd_clear();

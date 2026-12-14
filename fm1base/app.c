@@ -834,6 +834,13 @@ static void page_edit(uint32_t field, int32_t step)
         ui.redraw = 1;
         return;
     }
+    if (g->own == LCD_OWN_FILTER) {              /* the filter macro (d50_lcd.h): K1 Cutoff, K2 Reso, the step to ALL FOUR partials at once */
+        static const uint16_t part[4] = {0u, 64u, 192u, 256u};   /* upper 1, upper 2, lower 1, lower 2 in the temporary area */
+        unsigned k;
+        for (k = 0; k < 4u; k++)                 /* each partial's own byte moves by step, clamped to the D-50's range; a DT1 each (patch_edit) */
+            (void)patch_edit(part[k] + g->f[field].byte, step, g->f[field].lo, g->f[field].hi);
+        return;
+    }
     if (g->own != LCD_OWN_TONE && g->own) {
         uint8_t v[4];
         const uint32_t old = set.midi;
