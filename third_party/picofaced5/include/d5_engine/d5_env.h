@@ -282,7 +282,7 @@ inline void build_tva_env(const EnvBytes& b, int key, int vel127,
 
 class Env5 {
 public:
-    void start(const Env5Spec& spec, float sample_rate) {
+    void start(const Env5Spec& spec, float sample_rate, float from = 0.0f) {
         spec_ = spec;
         sr_ = sample_rate;
         // No level reset here: a retriggered voice keeps what the ramp
@@ -293,6 +293,13 @@ public:
         // sounding note in one sample. Only construction starts at 0.
         held_ = true;
         arm(0, spec_.l[0]);
+        // fm1-d50: a linear attack that starts no lower than `from` (the TVF's register floor, see SynthVoice) keeps its rate, so
+        // it arrives that much earlier.
+        if (from > 0.0f && !seg_log_ && remaining_ > 0 && level_ < from && spec_.l[0] > from) {
+            remaining_ = static_cast<int32_t>(remaining_ * (spec_.l[0] - from) / (spec_.l[0] - level_));
+            level_ = from;
+            step_ = remaining_ > 0 ? (spec_.l[0] - level_) / remaining_ : 0.0f;
+        }
     }
 
     void release() {

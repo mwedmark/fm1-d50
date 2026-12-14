@@ -189,6 +189,16 @@ public:
             const float cap = 216.0f - (16.0f / 12.0f) * (note - 60.0f);
             if (base_cv_ > cap) base_cv_ = cap;
         }
+        // fm1-d50: the register's floor. Roland's D-50 VST is silent below about chip 46 (a saw at note 84, keyfollow -1, panel 25
+        // and under: nothing; panel 30, chip 50: -93 dB, as here), and an envelope rising from a base under it starts at the floor
+        // and still lands on base + envelope: at note 84, keyfollow -1, cutoff 20, depth 100, T1 60 the VST reaches 20 / 6 / 2 dB
+        // under the open level at 95 / 174 / 197 ms where the plain ramp from chip 30 took 173 / 254 / 277. So the swing is
+        // envelope's attack starts at the level that puts the cutoff on the floor, at the ramp's own rate.
+        lift_ = 0.0f;
+        if (base_cv_ < kCutoffFloor && env_units_ > 0.0f) {
+            lift_ = (kCutoffFloor - base_cv_) / (env_units_ * 100.0f);
+            if (lift_ > 1.0f) lift_ = 0.0f;   // the envelope never reaches the floor: silent anyway
+        }
         // Pulse width: panel byte to the chip's 0..255, velocity-shifted
         // (Partial.cpp:222-227); at or below 128 the wave is symmetric.
         float pw255 = spec.pulse_width * 255.0f
@@ -218,7 +228,7 @@ public:
         dc_out_ = 0.0f;
 
         inc_ = freq_ / sr_;
-        tvf_.start(spec_.tvf_env, sr_);
+        tvf_.start(spec_.tvf_env, sr_, lift_);
         tva_.start(spec_.tva_env, sr_);
     }
 
@@ -310,7 +320,7 @@ public:
                 }
             }
         } else if (cv < 128.0f) {
-            atten_ = fast_exp2(-0.125f * (128.0f - cv));
+            atten_ = cv < kCutoffFloor ? 0.0f : fast_exp2(-0.125f * (128.0f - cv));
         }
         // Pulse width follows the chip's own law (LA32FloatWaveGenerator
         // LA32Partial pair): the ROM maps the panel byte through the plain
@@ -513,6 +523,7 @@ private:
     float phase_ = 0.0f;
     float base_cv_ = 128.0f;       // cutoffVal at env 0, chip units
     float env_units_ = 0.0f;       // chip units per unit of envelope level
+    float lift_ = 0.0f;            // envelope level the attack starts from (a base under kCutoffFloor)
     // Ceiling of the composed cutoff (base + envelope + modulation). munt
     // reads 240 for the MT-32; Roland's D-50 VST says about 218: Intruder
     // FX releases its TVF to full depth (target byte 66 on base 156, twice
@@ -522,10 +533,16 @@ private:
     // sits in the 1.6 kHz band and at note 72 near 5 kHz, which is what
     // 218 gives at both (a key-following 234/202 would put them at 3.2
     // and 2.5-3.2 kHz).
+    // fm1-d50: 240 after all, munt's value. The 218 above was read while the envelope ran at twice its byte (Intruder FX's
+    // target reached 288 then); with the byte as it is, a saw at note 24 (keyfollow 1, read through each side's static map) gets
+    // base 60 / 70 / 80 + depth 100 to panel 92.5 on the VST, chip 239, where 218 held it at 82, and the VST's static map itself
+    // tops out near panel 93-95 there. Swings that stay under it (+8 / +16 / +25 / +33 for depth 25 / 50 / 75 / 100) match at
+    // notes 24, 36, 48 and 60 within 0.4 of a step.
 #ifndef D5_CUTOFF_CEILING
-#define D5_CUTOFF_CEILING 218.0f
+#define D5_CUTOFF_CEILING 240.0f
 #endif
     static constexpr float kCutoffCeiling = D5_CUTOFF_CEILING;
+    static constexpr float kCutoffFloor = 46.0f;   // fm1-d50: below it the VST's partial is silent
     static constexpr float kCutoffMax = 272.0f;   // fm1-d50: munt's LA32 range is 240; the D-50's key-following cap reaches 264 at C1
     float edge_frac_ = 0.5f;       // cosine edge as fraction of the period
     float inv_edge_ = 2.0f;        // 1/edge_frac_, a block constant
