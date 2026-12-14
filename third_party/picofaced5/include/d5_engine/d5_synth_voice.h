@@ -356,7 +356,15 @@ public:
                 {
                     float rmin = D5_RES_EDGE_MIN_SAMPLES * inc_ * mod.pitch;
                     if (rmin > 0.5f) rmin = 0.5f;
-                    inv_res_ = 1.0f / (edge_frac_ > rmin ? edge_frac_ : rmin);
+// fm1-d50: the resonance sits a chip unit under the edge, on the EPROM's 2 * cutoff + 54. Roland's D-50 VST, saw, resonance
+// 30, note 24, cutoff 60..92: the resonance peak runs 15.7 units an octave on both sides, the engine's 76 cents (1 unit) high
+// with the plugin's +1 base. Offsets 0 / -0.5 / -0.75 / -1 / -1.25 / -1.5 tried on the resonant suite cases (r20, r30):
+// sum 320 / 298 / 284 / 270 / 264 / 269; the whole unit kept.
+#ifndef D5_RES_CV_OFFSET
+#define D5_RES_CV_OFFSET -1.0f
+#endif
+                    const float ef = edge_frac_ * fast_exp2(-D5_RES_CV_OFFSET * (1.0f / 16.0f));
+                    inv_res_ = 1.0f / (ef > rmin ? ef : rmin);
                 }
                 // One sample's worth of decay, for each half of the pulse.
                 // The step in `over` is the phase step scaled by the edge;
