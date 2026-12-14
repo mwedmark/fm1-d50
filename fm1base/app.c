@@ -139,7 +139,8 @@ static void midi_in(void)                    /* audio interrupt: the packets tha
             if (sc && (st & 0x0Fu) == sc - 1u && t != 0xA0u && t != 0xC0u) {
                 d50_sep(st, d1, d2);             /* SEP, SEP-S: the patch's SepCH plays the Upper (0x5DB7, #62). As on the D-50 the message also
                                                   * goes through the test below: on the basic channel, or with omni on, it plays the Lower too */
-                if (own)                         /* (the MIDI 2 page's Separate: the Upper's channel plays the Upper only) */
+                if (own && set.sep_lower != sc - 1u)   /* (the MIDI 2 page's Separate: the Upper's channel plays the Upper only, unless it
+                                                        * is the Lower's too: then both) */
                     continue;
             }
             if (set.midi & MIDI_OMNI_OFF) {      /* (omni on: every channel is the basic channel's, part 0) */
@@ -818,7 +819,8 @@ static void transfer_start(void)
  * preset browser. A knob of a partial's or a tone's page edits the target SEL chose: ALL (the four partials, both tones), UPPER or
  * LOWER, each byte moved by the step within the D-50's range (a DT1 each: patch_edit), so a patch keeps its own balance between them;
  * the value shown is the target's first partial's or tone's. The bytes are the temporary area's (d5_patch_map.h, docs/D50-FIRMWARE.md). */
-enum { W_NONE, W_PART, W_TONE, W_PATCH, W_SET };          /* where a knob's value is: none, the partials, the tone commons, the patch block,
+enum { W_NONE, W_PART, W_TONE, W_PATCH, W_SET, W_PART4, W_TONE2 };   /* (W_PART4, W_TONE2: all four partials, both tones, whatever the
+                                                                        * target: the preset browser's) */          /* where a knob's value is: none, the partials, the tone commons, the patch block,
                                                            * app.c's own (SET_*) */
 enum { S_NUM, S_NUM1, S_CHASE, S_ONOFF, S_CONTROL, S_STORE, S_LF, S_HF, S_HQ, S_GAIN, S_CURVE, S_KEYMODE, S_NOTE, S_OUTPUT, S_TUNE,
        S_SIGNED, S_XFER, S_XSTATE, S_RTYPE, S_CTYPE };    /* how a value is shown (S_RTYPE, S_CTYPE: the reverb's and the chorus's
@@ -843,7 +845,9 @@ typedef struct {
 /* The envelopes (partial bytes 22..31 the TVF's, 39..48 the TVA's: T1..T5, L1..L3, the sustain level, the end level) in four knobs:
  * Attack T1, Decay T2..T4 together (shown: T2), Sustain the sustain level, Release T5. */
 static const gpage_t pages[P_PAGES] = {
-    {"", G_HOME, CHIP_PATCH, {K_NONE, K_NONE, K_NONE, K_NONE}},
+    {"", G_HOME, CHIP_PATCH,                               /* the preset browser: the joystick's Y and X (#43, #58), the filter of all four */
+     {{"Upper / Lower", W_PATCH, 33, 1, 0, 100, S_NUM}, {"Partial 1 / 2", W_TONE2, 47, 1, 0, 100, S_NUM},
+      {"Cutoff (all)", W_PART4, 13, 1, 0, 100, S_NUM}, {"Reso (all)", W_PART4, 14, 1, 0, 30, S_NUM}}},
     {"FILTER", G_EDIT, CHIP_TARGET,
      {{"CUTOFF", W_PART, 13, 1, 0, 100, S_NUM}, {"RESONANCE", W_PART, 14, 1, 0, 30, S_NUM}, {"ENV DEPTH", W_PART, 18, 1, 0, 100, S_NUM},
       {"KEY FOLLOW", W_PART, 15, 1, 0, 14, S_NUM}}},
@@ -890,12 +894,13 @@ static const uint16_t target_part[4] = {0u, 64u, 192u, 256u};   /* upper 1, uppe
 static const uint16_t target_tone[2] = {2u * 64u, 5u * 64u};   /* the upper's common, the lower's */
 static uint32_t knob_bytes(const knob_t *k, const uint16_t **at)   /* where the target's bytes of the knob start: the count */
 {
-    if (k->where == W_PART) {
-        *at = target_part + (ui.target == T_LOWER ? 2 : 0);
-        return ui.target == T_ALL ? 4u : 2u;
+    const uint32_t all = ui.target == T_ALL || k->where == W_PART4 || k->where == W_TONE2;
+    if (k->where == W_PART || k->where == W_PART4) {
+        *at = target_part + (all ? 0 : ui.target == T_LOWER ? 2 : 0);
+        return all ? 4u : 2u;
     }
-    *at = target_tone + (ui.target == T_LOWER ? 1 : 0);
-    return ui.target == T_ALL ? 2u : 1u;
+    *at = target_tone + (all ? 0 : ui.target == T_LOWER ? 1 : 0);
+    return all ? 2u : 1u;
 }
 /* The knob's value (lo..hi), or -1 where there is none */
 static int32_t knob_value(const knob_t *k)
@@ -907,6 +912,8 @@ static int32_t knob_value(const knob_t *k)
     switch (k->where) {
     case W_PART:
     case W_TONE:
+    case W_PART4:
+    case W_TONE2:
         if (!p)
             return -1;
         (void)knob_bytes(k, &at);
@@ -1021,6 +1028,8 @@ static void knob_edit(uint32_t slot, const knob_t *k, int32_t step)
     switch (k->where) {
     case W_PART:
     case W_TONE:
+    case W_PART4:
+    case W_TONE2:
         macro_turn(slot, k, step);
         return;
     case W_PATCH:
@@ -1492,8 +1501,11 @@ static void input(void)
         set.lcd = (uint8_t)(set.lcd & LCD_SHOWN ? set.lcd & ~LCD_SHOWN : set.lcd | LCD_FOLDED);
         set_dirty = 1;
         ui.page = P_HOME;
+        macro_reset();
         app_say("LCD", set.lcd & LCD_SHOWN ? "ON" : "OFF");
     } else if (!(btn & 1u << B_HOME) && (ui.btn & 1u << B_HOME) && !ui.home_long) {
+        if (ui.page != P_HOME)
+            macro_reset();
         ui.page = P_HOME;
         ui.redraw = 1;
     }
@@ -1567,23 +1579,11 @@ static void input(void)
         app_say(mono_m ? "MONO" : "MIDI", t);
         ui.redraw = 1;
     }
-    if (ui.page != P_HOME) {                     /* K1..K4: the page's knobs */
+    {                                            /* K1..K4: the page's knobs (the preset browser's too: pages[P_HOME]) */
         static const uint8_t knob[4] = {EN_K1, EN_K2, EN_K3, EN_K4};
         for (k = 0; k < 4u; k++)
             if ((e = plat_enc(knob[k])) != 0)
                 knob_edit(k, &pages[ui.page].k[k], e);
-    } else {                                     /* the preset browser: K1 and K2 the joystick's X and Y (#43, #58), K3 the dot height of
-                                                  * the true-size LCD (was K1) */
-        if ((e = plat_enc(EN_K1)) != 0)
-            joystick(JOY_X, e);
-        if ((e = plat_enc(EN_K2)) != 0)
-            joystick(JOY_Y, e);
-        (void)plat_enc(EN_K4);                   /* (nothing on the browser: SEL chooses the tone) */
-        if ((e = plat_enc(EN_K3)) != 0 && (set.lcd & LCD_TRUE)) {
-            set.lcd = (uint8_t)((set.lcd & ~7u) | (uint32_t)clamp((int32_t)lcd_pitch() + (e > 0 ? 1 : -1), LCD_PITCH_MIN, LCD_PITCH_MAX));
-            set_dirty = 1;
-            ui.redraw = 1;
-        }
     }
     if ((e = plat_enc(EN_SELECT)) != 0 || (e = plat_enc(EN_PRESET)) != 0) {
         if (local_on()) {
@@ -1918,6 +1918,80 @@ static void pop_draw(void)
     }
     cv_blit(0, PG_HEAD_H + 12);
 }
+/* A row of the knobs' grid (r 0: K1 K2, 1: K3 K4), h high from y: each knob's label, its value large, a bar for where it is in its range */
+static void knob_row(const gpage_t *g, uint32_t r, int32_t y, int32_t h)
+{
+    char t[40];
+    uint32_t i;
+    cv_begin(240, (uint32_t)h, C_BLACK);
+    cv_rect(119, 0, 1, h, C_LINE);
+    if (r == 0u)
+        cv_rect(0, h - 1, 240, 1, C_LINE);
+    for (i = 0; i < 2u; i++) {
+        const knob_t *k = &g->k[2u * r + i];
+        const int32_t x0 = (int32_t)i * 120 + 8, v = k->where == W_NONE ? -1 : knob_value(k);
+        cv_text(x0, 4, &FONT_XS, k->label, C_GRAY);
+        knob_text(k, v, t);
+        if ((k->show == S_RTYPE || k->show == S_CTYPE) && v >= 0 && (int32_t)text_w(&FONT_M, type_name(k, v)) <= 104) {
+            t[0] = 0;                            /* (the name, where it fits) */
+            text_cat(t, type_name(k, v));
+        }
+        big_text(x0, 20, 104, h - 34, t, v < 0 ? C_DIM : C_HI);
+        if (v >= 0 && k->hi > k->lo && k->show != S_XSTATE) {
+            cv_rect(x0, h - 10, 104, 4, C_LINE);
+            cv_rect(x0, h - 10, 104 * (v - k->lo) / (k->hi - k->lo), 4, C_HI);
+        }
+    }
+    cv_blit(0, (uint32_t)y);
+}
+/* The preset browser (HOME): the load and the octave above, the patch's number and name large, then the four knobs' grid */
+#define HM_HEAD_H 24
+#define HM_PATCH_H 72
+#define HM_ROW_H 72
+static void home_draw(void)
+{
+    char v[12], t[32];
+    const char *name = d50_program_name(set.program);
+    uint32_t n;
+    int32_t x;
+    cv_begin(240, HM_HEAD_H, C_BLACK);
+    if (plat_ms() < ui.msg_until) {
+        x = cv_text(8, 4, &FONT_B, ui.msg[0], C_WHITE);
+        cv_text(x + 8, 4, &FONT_B, ui.msg[1], C_HI);
+    } else {
+        uint_text(d50_voices_sounding(), v);
+        x = cv_text(8, 4, &FONT_B, "VOICES", C_GRAY);
+        x = cv_text(x + 6, 4, &FONT_B, v, C_WHITE);
+        uint_text(plat_cpu_pct(), v);
+        text_cat(v, "%");
+        x = cv_text(x + 14, 4, &FONT_B, "CPU", C_GRAY);
+        cv_text(x + 6, 4, &FONT_B, v, C_WHITE);
+        v[0] = set.octave < 0 ? '-' : set.octave > 0 ? '+' : 0;
+        v[1] = 0;
+        uint_text((uint32_t)(set.octave < 0 ? -set.octave : set.octave), v + text_len(v));
+        x = 232 - (int32_t)text_w(&FONT_B, v);
+        cv_text(x, 4, &FONT_B, v, C_WHITE);
+        cv_text(x - 6 - (int32_t)text_w(&FONT_B, "OCT"), 4, &FONT_B, "OCT", C_GRAY);
+    }
+    cv_rect(0, HM_HEAD_H - 1, 240, 1, C_LINE);
+    cv_blit(0, 0);
+    cv_begin(240, HM_PATCH_H, C_BLACK);
+    patch_number(t, set.program);
+    x = cv_text(8, 0, &FONT_L, t, C_HI);
+    if (d50_chase_on())
+        cv_text(x + 12, 10, &FONT_XS, "CHASE", C_HI);
+    cv_text(232 - (int32_t)text_w(&FONT_B, "D-50"), 8, &FONT_B, "D-50", C_WHITE);
+    for (n = 0; name[n] && n < sizeof t - 1u; n++)
+        t[n] = name[n];
+    while (n && t[n - 1u] == ' ')
+        n--;
+    t[n] = 0;
+    big_text(8, 32, 224, 36, t, C_WHITE);
+    cv_rect(0, HM_PATCH_H - 1, 240, 1, C_LINE);
+    cv_blit(0, HM_HEAD_H);
+    knob_row(&pages[P_HOME], 0, HM_HEAD_H + HM_PATCH_H, HM_ROW_H);
+    knob_row(&pages[P_HOME], 1, HM_HEAD_H + HM_PATCH_H + HM_ROW_H, HM_ROW_H);
+}
 static void page_draw(void)
 {
     const gpage_t *g = &pages[ui.page];
@@ -1946,29 +2020,8 @@ static void page_draw(void)
         cv_blit(0, PG_HEAD_H + 12 + 144);
         pop_draw();
     }
-    for (r = 0; r < 2u && !ui.pop_until; r++) {  /* the knobs: K1 K2 above, K3 K4 below */
-        cv_begin(240, PG_ROW_H, C_BLACK);
-        cv_rect(119, 0, 1, PG_ROW_H, C_LINE);
-        if (r == 0u)
-            cv_rect(0, PG_ROW_H - 1, 240, 1, C_LINE);
-        for (i = 0; i < 2u; i++) {
-            const knob_t *k = &g->k[2u * r + i];
-            const int32_t x0 = (int32_t)i * 120 + 8, v = k->where == W_NONE ? -1 : knob_value(k);
-            cv_text(x0, 4, &FONT_XS, k->label, C_GRAY);
-            knob_text(k, v, t);
-            if ((k->show == S_RTYPE || k->show == S_CTYPE) && v >= 0 && (int32_t)text_w(&FONT_M, type_name(k, v)) <= 104)
-            {                                    /* (the name, where it fits) */
-                t[0] = 0;
-                text_cat(t, type_name(k, v));
-            }
-            big_text(x0, 20, 104, 50, t, v < 0 ? C_DIM : C_HI);
-            if (v >= 0 && k->hi > k->lo && k->show != S_XSTATE) {   /* where the value is in its range */
-                cv_rect(x0, 74, 104, 4, C_LINE);
-                cv_rect(x0, 74, 104 * (v - k->lo) / (k->hi - k->lo), 4, C_HI);
-            }
-        }
-        cv_blit(0, PG_HEAD_H + r * PG_ROW_H);
-    }
+    for (r = 0; r < 2u && !ui.pop_until; r++)   /* the knobs: K1 K2 above, K3 K4 below */
+        knob_row(g, r, PG_HEAD_H + (int32_t)r * PG_ROW_H, PG_ROW_H);
     cv_begin(240, PG_FOOT_H, C_BLACK);           /* the footer: the patch's number and name, the page in its group */
     for (i = 0; i < P_PAGES; i++)
         if (pages[i].group == g->group) {
@@ -2005,6 +2058,11 @@ static void draw(void)
     static uint8_t paged;                        /* the last screen was a page's: its bands are not the browser's */
     if (ui.page != P_HOME && !ui.boot_until) {   /* a page (EDIT, ENV, LFO, FX, SEQ, GLO): page_draw */
         page_draw();
+        paged = 1;
+        return;
+    }
+    if (own_view && ui.page == P_HOME) {         /* the preset browser: home_draw */
+        home_draw();
         paged = 1;
         return;
     }

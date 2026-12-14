@@ -43,7 +43,7 @@ At start the screen shows the D-50's power-on message for two seconds, always in
 `******  Linear Synthesizer  D-50  ******` above `Roland Corporation`, as in the D-50's Owner's Manual. Then the chosen view
 follows.
 
-HOME shows the preset browser: the patch number large, its name, and the load (VOICES, CPU, OCT, LIMIT).
+HOME shows the preset browser: VOICES, CPU and OCT above, the patch number and its name large, and its four knobs' values below.
 Hold HOME for 3 seconds to show the D-50's own LCD there instead (folded: each line split in two at column 24); hold it again to hide it.
 The LCD is off at first and is saved with SAVE.
 
@@ -62,8 +62,7 @@ K4 bottom right, each with a bar for where it is in its range), and the patch an
 | SELECT / PRESET encoders | The patch, through all banks: 1-11 to 6-88 |
 | ARP | The D-50's CHASE button: Chase Play on or off |
 | HOME | The preset browser; held 3 s, the D-50's LCD on or off |
-| K1, K2 | On the preset browser: the joystick's X (the selected tone's partial balance) and Y (the tone balance), as on a D-50. On a page: its values |
-| K3, K4 | On a page: its values. (K3 on the browser: the LCD's dot height, true-size view) |
+| K1 to K4 | On the preset browser: K1 the tone balance (Upper / Lower, the joystick's Y), K2 the partial balance of both tones (Partial 1 / 2, the joystick's X), K3 the cutoff and K4 the resonance of all four partials. On a page: its values |
 | SEL | The edit target: ALL (all four partials, both tones), UPPER or LOWER. Pages of the patch or the settings do not use it |
 | EDIT | 1 FILTER: Cutoff, Resonance, Env Depth, Key Follow (TVF). 2 TONE: Tone Balance, Partial Balance, Key Mode, Split Point |
 | ENV | 1 FILTER ENV, 2 AMP ENV: Attack (T1), Decay (T2 to T4 together), Sustain (the sustain level), Release (T5) |
@@ -79,7 +78,7 @@ them; the value shown is the target's first partial's (or tone's). All the page 
 D-50's own: they last until another patch is chosen, SysEx reads them back, and WRITE keeps them with the patch.
 
 **Separate** (GLO, MIDI 2) is the FM-1's own: on, every patch plays as the D-50's SEP key mode (SEP-S for a solo patch), the Upper on
-Upper Ch and the Lower on Lower Ch (the FM-1's keys play the Lower); off (the default), both tones on the basic channel as the patch has them.
+Upper Ch and the Lower on Lower Ch (the FM-1's keys play the Lower; the same channel for both plays both); off (the default), both tones on the basic channel as the patch has them.
 Kept with SAVE.
 
 **Output** (GLO, SETUP) is the FM-1's own: **MIXED** (the default) plays both tones on both outputs in output modes 2 to 4, where the
