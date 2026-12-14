@@ -742,6 +742,7 @@ private:
 #endif
     SplitJob job_{};
     int cap_ = 16;                          // fm1-d50: cap_voices
+    bool mixed_ = false;                    // fm1-d50: set_output_mixed
     float acc_[4][Tone<16>::kMaxBlock]{};   // upper and lower sums: this core's, the other's
 
 public:
@@ -796,7 +797,13 @@ public:
             // that tone's own side -- the other channel is digitally silent
             // in the VST -- while the other tone goes to its output dry.
             const float lo = ll * lw, up = ul * uw;
-            if (om == 1) {
+            if (mixed_) {
+                // fm1-d50, Output MIXED (set_output_mixed): both tones on both outputs as mode 1 mixes them, each in its own
+                // stereo (its chorus width kept), with the mode's own reverb send. Modes 3 and 4 send one tone at full and return
+                // on one side; here the return reaches both sides, so their send is halved to keep the tail's level.
+                const float send = om == 1 ? 0.5f * (lo + up) : (om == 2 ? 0.5f * up : 0.5f * lo);
+                reverb_.process(send, 0.5f * (ul * uw + ll * lw), 0.5f * (ur * uw + lr * lw), l, r);
+            } else if (om == 1) {
                 reverb_.process(0.5f * (lo + up), lo, up, l, r);
             } else if (om == 2) {
                 reverb_.process(up, 0.0f, up, l, r);
@@ -848,6 +855,9 @@ public:
     // Panel controls that apply while the patch is playing. Anything that
     // would resize a delay line or restart a voice belongs in configure().
     void set_volume(float v) { spec_.volume = v; }
+    // fm1-d50: the FM-1's Output MIXED. On, output modes 2 to 4 no longer put the Lower on the left and the Upper on the right:
+    // both tones reach both outputs in stereo, as in mode 1, and only the reverb send keeps the mode's choice (mix_with).
+    void set_output_mixed(bool on) { mixed_ = on; }
 #ifdef D5_REVERB_EXTERNAL_POOL
     // fm1-d50: the reverb's delay lines in memory the caller owns (d5_effects.h Reverb::attach); call before configure
     void attach_reverb(ReverbSample* seg0, int n0, ReverbSample* seg1, int n1) { reverb_.attach(seg0, n0, seg1, n1); }

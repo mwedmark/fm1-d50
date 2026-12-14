@@ -1459,15 +1459,12 @@ extern "C" void d50_render(int32_t *out, unsigned n)
     chase_service();                             // Chase Play's repeats that are due (to the block: 3 ms)
     // A block at a time, a share of the sounding voices on CPU1 (Patch::render_block; FM1B_SPLIT, split_begin)
     static float left[kBlock], right[kBlock];
-    // Output MIXED (d50_output_mixed): output modes 2..4 put the Upper on the right and the Lower on the left; folded here, each side
-    // the average, so both tones sound on both outputs at mode 1's level. A WHOLE patch ignores the output mode (Patch::mix_weights).
-    const d5::PatchSpec &now_spec = spec_at(spec_done & 1U);
-    const bool fold = output_mixed && now_spec.output_mode != 0 && now_spec.key_mode != d5::KeyMode::kWhole;
+    // Output MIXED (d50_output_mixed): output modes 2..4 put the Upper on the right and the Lower on the left; mixed, both tones sound
+    // on both outputs in stereo at mode 1's level, each keeping its chorus width, with the mode's reverb send (Patch::set_output_mixed).
+    patch->set_output_mixed(output_mixed);
     for (unsigned s = 0; s < n;) {
         const unsigned m = n - s > kBlock ? kBlock : n - s;
         patch->render_block(left, right, static_cast<int>(m), &split);
-        if (fold)
-            for (unsigned i = 0; i < m; ++i) left[i] = right[i] = 0.5f * (left[i] + right[i]);
         for (unsigned i = 0; i < m; ++i) {
             out[2 * (s + i)] = sat24(out[2 * (s + i)] + to_q23(left[i]));
             out[2 * (s + i) + 1] = sat24(out[2 * (s + i) + 1] + to_q23(right[i]));

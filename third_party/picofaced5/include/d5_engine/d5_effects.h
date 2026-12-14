@@ -242,7 +242,12 @@ public:
     // the sweeping wet cancels, and read four times too much; that first
     // reading turned Arco Strings into a swarm of bees). Through the
     // pitch-mod depth curve it was 0.125 ms at 50.
-    static constexpr float kSwingMs = 2.4f;
+    // fm1-d50: 1.0 ms at 100. Two held notes recorded on the VST against the FM-1 (Voltage Drift and CS-80 Brass-String,
+    // D-05 U1-11 and U1-14, each tone on its own output) carried two to three times the pitch wobble here that the VST has:
+    // the 2.4 ms swing beat dry against wet at four times the chorus rate (5.4 Hz, ~70 cents on Voltage Drift's Lower,
+    // heard as a fast deep vibrato). 0.42 of it puts the wobble at the VST's rate and depth (2.7 Hz, 14-21 cents); the
+    // P-Mod LFOs themselves (6.5 and 5.0 Hz there) already matched.
+    static constexpr float kSwingMs = 1.0f;
 
     // Mono is the L/MONO jack of the real unit: dry + wet, exactly what the
     // left side carries. Averaging l and r would cancel the anti-phase wet
