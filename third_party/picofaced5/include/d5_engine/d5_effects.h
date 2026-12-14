@@ -170,41 +170,69 @@ private:
 
 // The eight panel types by the Owner's Manual's names (p. 29): Chorus 1,
 // Chorus 2, Flanger 1, Flanger 2, Feedback Chorus, Tremolo, Chorus Tremolo,
-// Dimension. Two of them are measured on Roland's D-50 VST with one
-// sawtooth partial, chorus balance 100 (wet only), reverb off (03.09.2026):
-// type 1 is a single modulated delay whose two outputs sweep in opposite
-// directions and are each other's inverse (depth 0: L = -R exactly), and
-// type 6 is a stereo tremolo with no pitch modulation at all, its two
-// sides in counter-phase, about 15 dB deep at panel depth 50 and running
-// at twice the chorus LFO. The base delays, spreads, feedbacks and voice
-// counts of the other six are still by name only.
+// Dimension.
+// fm1-d50: every type is measured on Roland's D-50 VST (one sawtooth partial at 16 Hz, chorus balance 100 against 0, reverb
+// off, fresh-process renders): the wet against the dry as a time-varying impulse response, static at depth 0 and tracked
+// over time at depth 50 on a slow rate, plus the wet's pitch and envelope tracks at rates 0..100 and depths 0..100. Each
+// type is a set of taps on one delay line, each still or riding a sweep (a triangle or a sine; the right side's sweep half a
+// turn from the left's), an optional feedback into the line from a still delay or from one of the taps, and for types 6 and
+// 7 a counter-phased tremolo on its own rate law. Gains are the wet's: the left output is dry + wet_l, the right dry - wet_r;
+// the tap shapes are the impulse responses', the levels set so each side's wet-to-dry RMS meets the VST's within 0.5 dB.
+struct ChorusTap {
+    float ms;            // delay at rest
+    float swing;         // sweep (+- ms) at panel depth 100, linear in depth; < 0: kChorus1Swing
+    float g;             // gain into the side's wet
+    unsigned char side;  // 0 left, 1 right
+    unsigned char turn;  // 0: the sweep as is, 1: half a turn on (the counter-sweep)
+};
+
 struct ChorusType {
-    float base_ms;
-    float spread_ms;
-    int voices;          // modulated delay reads; 0 = no delay at all
-    float feedback;
-    bool tremolo;        // amplitude modulation on top (types 6 and 7)
-    // fm1-d50, from Roland's D-50 VST (reference-free pitch tracks of a wet-only tone, and delay tracks of a 16 Hz saw):
-    float rate_off = -1.0f;   // the rate law: 0.0985 Hz a panel step above this panel value (VST, types 1-5 and 8: offsets
-                              // 46 / 23 / 46 / 41 / 25 / 46), at least 0.0985 Hz; < 0: the older exponential law (6, 7 unmeasured)
-    float fixed_ms = 0.0f;    // > 0: a second, unmodulated tap at this delay with fixed_g, beside the moving one at tap_g
-    float fixed_g = 0.0f;
-    float tap_g = 1.0f;
-    bool swing_table = false; // the swing from kChorus1Swing (ms by panel depth); else depth * kSwingMs
-    bool tri = false;         // a triangle LFO, the right side half a turn behind (else a sine, 0.3 of a turn)
+    int taps;
+    ChorusTap tap[4];
+    float rate_off;      // the sweep's rate law: 0.0985 Hz a panel step above this panel value, at least 0.0985 Hz
+    bool tri;            // triangle sweep (else a sine)
+    float min_ms;        // no sweep reads nearer than this (the flangers bottom out there on the VST)
+    float fb;            // feedback into the line ...
+    float loop_ms;       // ... from this still delay, or
+    int loop_tap;        // ... from this tap (>= 0)
+    float am_off;        // < 0: no tremolo; else the tremolo's rate law like rate_off
+    float am_m0, am_md;  // tremolo: the wet's gain 1 +- (am_m0 + am_md * panel depth, at most 1)
 };
 
 inline constexpr ChorusType kChorusTypes[8] = {
-    // 1  Chorus 1 (VST, fm1-d50): the wet is two taps, -0.60 at 15.5 ms (still) and +0.73 at 31 ms moving on a triangle,
-    //    the right side the mirror image half a turn behind; the swing by kChorus1Swing
-    {31.0f, 0.0f,  1, 0.00f, false, 46.0f, 15.5f, -0.60f, 0.73f, true, true},
-    {18.0f, 0.0f,  1, 0.20f, false, 23.0f},   // 2  Chorus 2
-    { 2.0f, 0.0f,  1, 0.50f, false, 46.0f},   // 3  Flanger 1
-    { 3.5f, 0.0f,  1, 0.70f, false, 41.0f},   // 4  Flanger 2
-    {12.0f, 0.0f,  1, 0.45f, false, 25.0f},   // 5  Feedback Chorus
-    { 0.0f, 0.0f,  0, 0.00f, true },          // 6  Tremolo (measured)
-    {12.0f, 0.0f,  1, 0.00f, true },          // 7  Chorus Tremolo
-    { 8.0f, 5.0f,  2, 0.00f, false, 46.0f},   // 8  Dimension
+    // 1  Chorus 1: -0.60 at 15.5 ms (still) and +0.73 at 31 ms on a triangle, the right side the mirror image half a turn
+    //    behind; the swing by kChorus1Swing
+    {4, {{15.5f, 0.0f, -0.60f, 0, 0}, {31.0f, -1.0f, 0.73f, 0, 0}, {15.5f, 0.0f, -0.60f, 1, 0}, {31.0f, -1.0f, 0.73f, 1, 1}},
+     46.0f, true, 0.0f, 0.0f, 0.0f, -1, -1.0f, 0.0f, 0.0f},
+    // 2  Chorus 2: left -0.29 at 19.5 (still) and -0.58 at 29.0 on a triangle; right -0.57 at 27.5 (the counter-sweep) and
+    //    -0.29 at 28.5; the right tap feeds back at 0.47 (echoes at 2 x 27.5 and 19.5 + 27.5). The tap tracks swing +-1.0 ms at
+    //    depth 50; +-1.3 / 1.1 here meet the wet's pitch wobble (VST 147 / 79 cents at rate 75, 222 / 119 at 100)
+    {4, {{19.5f, 0.0f, -0.29f, 0, 0}, {29.0f, 2.6f, -0.58f, 0, 0}, {27.5f, 2.2f, -0.57f, 1, 1}, {28.5f, 0.0f, -0.29f, 1, 0}},
+     23.0f, true, 0.0f, 0.47f, 0.0f, 2, -1.0f, 0.0f, 0.0f},
+    // 3  Flanger 1: -0.70 at 2.0 (+-3.1 ms at depth 50, a triangle, not nearer than 0.7) and -0.57 still beside it (left 2.5,
+    //    right 3.5), the line fed back from 3.5 ms at 0.5
+    {4, {{2.0f, 6.2f, -0.78f, 0, 0}, {2.5f, 0.0f, -0.63f, 0, 0}, {2.0f, 6.2f, -0.80f, 1, 1}, {3.5f, 0.0f, -0.62f, 1, 0}},
+     46.0f, true, 0.7f, 0.5f, 3.5f, -1, -1.0f, 0.0f, 0.0f},
+    // 4  Flanger 2: -0.87 at 5.0 left / 6.0 right (a triangle, not nearer than 1.0; +-2.0 ms at depth 50 meets the VST's pitch
+    //    wobble, 169 cents at rate 75, 274 at 100) and -0.42 still at 2.5 / 3.5, the line fed back from 6.05 ms at 0.45
+    {4, {{5.0f, 4.0f, -1.09f, 0, 0}, {2.5f, 0.0f, -0.53f, 0, 0}, {6.0f, 4.0f, -1.09f, 1, 1}, {3.5f, 0.0f, -0.51f, 1, 0}},
+     41.0f, true, 1.0f, 0.45f, 6.05f, -1, -1.0f, 0.0f, 0.0f},
+    // 5  Feedback Chorus: one tap a side, -0.75 at 9.55 left and -0.86 at 2.0 right, +-0.25 ms sine at depth 50 in counter-
+    //    sweep (pitch tracks -1.00); no echo above -30 dB at depth 0
+    {2, {{9.55f, 0.5f, -0.93f, 0, 0}, {2.0f, 0.5f, -0.95f, 1, 1}, {}, {}},
+     25.0f, false, 0.0f, 0.0f, 0.0f, -1, -1.0f, 0.0f, 0.0f},
+    // 6  Tremolo: the dry inverted 0.5 ms late, no sweep; counter-phased tremolo at 0.0985 Hz a step above 21, the gain
+    //    1 +- 0.38 at depth 0 (6.9 dB p2p), 0.74 at 50 (17 dB), near 1 from 75
+    {2, {{0.5f, 0.0f, -1.0f, 0, 0}, {0.5f, 0.0f, -1.0f, 1, 0}, {}, {}},
+     46.0f, false, 0.0f, 0.0f, 0.0f, -1, 21.0f, 0.38f, 0.72f},
+    // 7  Chorus Tremolo: -0.87 at 15.5 (+-0.67 ms sine at depth 50: 34 cents at rate 75, counter-sweep right, rate above 45)
+    //    and -0.28 at 0.5;
+    //    tremolo above 20, 5 dB p2p at depth 0, 11 at 50, 20 at 75
+    {4, {{15.5f, 1.35f, -0.87f, 0, 0}, {0.5f, 0.0f, -0.28f, 0, 0}, {15.5f, 1.35f, -0.82f, 1, 1}, {0.5f, 0.0f, -0.28f, 1, 0}},
+     45.0f, false, 0.0f, 0.0f, 0.0f, -1, 20.0f, 0.27f, 0.6f},
+    // 8  Dimension: one tap, -0.87 at 3.5 ms, +-0.5 ms sine at depth 50 (pitch 30 cents at 2.8 Hz), right in counter-sweep
+    {2, {{3.5f, 1.0f, -1.0f, 0, 0}, {3.5f, 1.0f, -1.0f, 1, 1}, {}, {}},
+     46.0f, false, 0.0f, 0.0f, 0.0f, -1, -1.0f, 0.0f, 0.0f},
 };
 
 // fm1-d50: Chorus 1's swing (+- ms) at panel depth 0, 12.5, 25 .. 100, interpolated. The VST: still up to about 12 (no pitch
@@ -227,10 +255,10 @@ public:
         spec_ = spec;
         mix_gains();
         sr_ = sr;
-        phase_ = 0.0f;
+        phase_ = am_phase_ = 0.0f;
         primed_ = false;
         stride_ = tstride_ = 0;
-        inc_ = rate_hz(spec.rate, spec.type) / sr;
+        set_rates();
         for (int i = 0; i < kMaxDelay; ++i) buf_[i] = 0.0f;
         write_ = 0;
     }
@@ -240,38 +268,21 @@ public:
     void set_balance(float b) { spec_.balance = clamp01(b); mix_gains(); }
     // Type and depth are read per sample, the rate only sets the LFO step:
     // none of them needs the delay line cleared, so a knob turn is silent.
-    void set_type(int t) { spec_.type = t < 0 ? 0 : (t > 7 ? 7 : t); primed_ = false; inc_ = rate_hz(spec_.rate, spec_.type) / sr_; }   // fm1-d50: re-primes the strided delays; the rate law is the type's
+    void set_type(int t) { spec_.type = t < 0 ? 0 : (t > 7 ? 7 : t); primed_ = false; set_rates(); }   // fm1-d50: re-primes the strided delays; the rate law is the type's
     void set_depth(float d) { spec_.depth = clamp01(d); }
     void set_rate(float r) {
         spec_.rate = clamp01(r);
-        inc_ = rate_hz(spec_.rate, spec_.type) / sr_;
+        set_rates();
     }
 
-    // Panel rate to Hz, from the VST's wet pitch modulation: 1.3-1.6 Hz at
-    // panel 50, 7.4 Hz at 100, about half a hertz at 0 -- an exponential of
-    // 0.28 Hz to 7.4 Hz. The specification sheet's 0.098-20 Hz that stood
-    // here was the chip's range, not the panel's.
-    // fm1-d50: the VST, rendered with its parameters settled (pedalboard renders right after setting them caught the rate still
-    // gliding from its default, and the reading above came from those), runs Chorus 1 at 0.39 Hz at panel 50, 2.86 at 75, 5.31
-    // at 100 and 0.1 Hz anywhere below 47: 0.0985 Hz a step above a per-type offset (ChorusType::rate_off), each type its own.
-    static float rate_hz(float r, int type = -1) {
-        const float off = type < 0 ? -1.0f : kChorusTypes[clamp_index(type, 8)].rate_off;
-        if (off < 0.0f) return 0.28f * std::pow(26.0f, clamp01(r));
+    // fm1-d50: the VST, rendered with its parameters settled, runs Chorus 1 at 0.39 Hz at panel 50, 2.86 at 75, 5.31 at 100 and
+    // 0.1 Hz anywhere below 47: 0.0985 Hz a step above a per-type offset (ChorusType::rate_off), each type its own; the
+    // tremolos' amplitude on a law of the same kind (am_off).
+    static float rate_hz(float r, int type = 0) { return step_hz(r, kChorusTypes[clamp_index(type, 8)].rate_off); }
+    static float step_hz(float r, float off) {
         const float steps = clamp01(r) * 100.0f - off;
         return 0.0985f * (steps > 1.0f ? steps : 1.0f);
     }
-    // Panel depth to the delay swing, linear: +-2.4 ms at 100, +-1.1 to
-    // 2.1 at 50 on the VST (rms of the wet's pitch track with the quiet
-    // moments dropped -- percentiles of that track count the spikes where
-    // the sweeping wet cancels, and read four times too much; that first
-    // reading turned Arco Strings into a swarm of bees). Through the
-    // pitch-mod depth curve it was 0.125 ms at 50.
-    // fm1-d50: 1.0 ms at 100. Two held notes recorded on the VST against the FM-1 (Voltage Drift and CS-80 Brass-String,
-    // D-05 U1-11 and U1-14, each tone on its own output) carried two to three times the pitch wobble here that the VST has:
-    // the 2.4 ms swing beat dry against wet at four times the chorus rate (5.4 Hz, ~70 cents on Voltage Drift's Lower,
-    // heard as a fast deep vibrato). 0.42 of it puts the wobble at the VST's rate and depth (2.7 Hz, 14-21 cents); the
-    // P-Mod LFOs themselves (6.5 and 5.0 Hz there) already matched.
-    static constexpr float kSwingMs = 1.0f;
 
     // Mono is the L/MONO jack of the real unit: dry + wet, exactly what the
     // left side carries. Averaging l and r would cancel the anti-phase wet
@@ -284,78 +295,61 @@ public:
 
     // Stereo the way the Roland effects of the era do it, and the way the
     // VST measures: the left side takes dry + wet, the right side dry minus
-    // a second wet whose delay sweeps the other way. At depth 0 the two
-    // wets coincide and the sides are exact inverses (VST: correlation
-    // -1.00); with depth the sweeps pull them apart. The reverb no longer
-    // sees this pair -- it has its own mono send (Reverb::process) -- so
-    // the inversion can be exact without starving the room.
+    // its own wet. The reverb no longer sees this pair -- it has its own mono
+    // send (Reverb::process).
     void D5_HOT(process)(float x, float& l, float& r) {
         const ChorusType& t = kChorusTypes[clamp_index(spec_.type, 8)];
         const float d = clamp01(spec_.depth);
-        float wl = 0.0f, wr = 0.0f;
-        if (t.voices == 0) {
-            wl = x;
-            wr = x;
-        } else {
-            // fm1-d50: the delays (two sines a voice) are worked out every kStride samples and interpolated in between: the
-            // sweep moves by about a tenth of a sample per sample at the fastest, so the line is within 1e-3 sample of the sine.
-            if (stride_ == 0) {
-                if (d != sw_d_ || spec_.type != sw_t_) {   // fm1-d50: the swing once per depth or type change, not per stride
-                    sw_d_ = d;
-                    sw_t_ = spec_.type;
-                    if (t.swing_table) {
-                        const float x = d * 8.0f;
-                        const int i = x >= 7.0f ? 7 : static_cast<int>(x);
-                        sw_ms_ = kChorus1Swing[i] + (kChorus1Swing[i + 1] - kChorus1Swing[i]) * (x - static_cast<float>(i));
-                    } else {
-                        sw_ms_ = d * kSwingMs;
-                    }
-                }
-                const float swing = sw_ms_;
-                const float ahead = phase_ + kStride * inc_;
-                for (int v = 0; v < t.voices; ++v) {
-                    const float ph = ahead + static_cast<float>(v) / t.voices;   // wraps on its own
-                    const float ms = t.base_ms + t.spread_ms * v;
-                    // The right side sweeps 0.3 of a turn behind the left, not
-                    // half: the VST's two pitch tracks correlate at -0.2 to -0.6
-                    // across depths and rates, a pure counter-sweep would sit
-                    // at -1 and coincide with the left twice per cycle.
-                    const float tl = (ms + swing * (t.tri ? tri(ph) : fast_sin(ph))) * 0.001f * sr_;
-                    const float tr = (ms + swing * (t.tri ? tri(ph + 0.5f) : fast_sin(ph + 0.3f))) * 0.001f * sr_;
-                    if (!primed_) { dl_[v] = tl; dr_[v] = tr; }
-                    sl_[v] = (tl - dl_[v]) * (1.0f / kStride);
-                    sr_step_[v] = (tr - dr_[v]) * (1.0f / kStride);
-                }
-                primed_ = true;
-                stride_ = kStride;
+        // fm1-d50: the delays are worked out every kStride samples and interpolated in between: the sweep moves by about a
+        // tenth of a sample per sample at the fastest, so the line is within 1e-3 sample of the sweep.
+        if (stride_ == 0) {
+            if (d != sw_d_ || spec_.type != sw_t_) {   // fm1-d50: the swings once per depth or type change, not per stride
+                sw_d_ = d;
+                sw_t_ = spec_.type;
+                const float x8 = d * 8.0f;
+                const int i = x8 >= 7.0f ? 7 : static_cast<int>(x8);
+                const float table = kChorus1Swing[i] + (kChorus1Swing[i + 1] - kChorus1Swing[i]) * (x8 - static_cast<float>(i));
+                for (int k = 0; k < t.taps; ++k) sw_ms_[k] = t.tap[k].swing < 0.0f ? table : t.tap[k].swing * d;
+                am_m_ = t.am_m0 + t.am_md * d;
+                if (am_m_ > 1.0f) am_m_ = 1.0f;
             }
-            --stride_;
-            for (int v = 0; v < t.voices; ++v) {
-                dl_[v] += sl_[v];
-                dr_[v] += sr_step_[v];
-                wl += read(dl_[v]);
-                wr += read(dr_[v]);
+            const float ahead = phase_ + kStride * inc_;
+            const float ms_sr = 0.001f * sr_;
+            const float lfo0 = t.tri ? tri(ahead) : fast_sin(ahead);
+            const float lfo1 = t.tri ? tri(ahead + 0.5f) : fast_sin(ahead + 0.5f);
+            for (int k = 0; k < t.taps; ++k) {
+                const ChorusTap& c = t.tap[k];
+                float ms = c.ms + sw_ms_[k] * (c.turn ? lfo1 : lfo0);
+                if (ms < t.min_ms) ms = t.min_ms;
+                const float at = ms * ms_sr;
+                if (!primed_) dl_[k] = at;
+                step_[k] = (at - dl_[k]) * (1.0f / kStride);
             }
-            if (t.voices == 2) { wl *= 0.5f; wr *= 0.5f; }   // fm1-d50: voices is 1 or 2 here; no divide
-            if (t.fixed_ms > 0.0f) {                         // fm1-d50: Chorus 1's still tap beside the moving one
-                const float f = t.fixed_g * read(t.fixed_ms * 0.001f * sr_);
-                wl = t.tap_g * wl + f;
-                wr = t.tap_g * wr + f;
-            }
+            primed_ = true;
+            stride_ = kStride;
         }
-        if (t.tremolo) {
-            // Counter-phased amplitude modulation at twice the LFO rate
-            // (VST type 6: 2.65 Hz at panel rate 50 against 1.26 Hz of
-            // pitch sweep on type 1), about 14 dB deep at panel depth 50.
-            const float m = d * 1.6f > 1.0f ? 1.0f : d * 1.6f;
-            if (tstride_ == 0) { sq_ = fast_sin(2.0f * phase_); tstride_ = kStride; }
+        --stride_;
+        float w[2] = {0.0f, 0.0f}, fbv = 0.0f;
+        for (int k = 0; k < t.taps; ++k) {
+            dl_[k] += step_[k];
+            const float v = read(dl_[k]);
+            w[t.tap[k].side] += t.tap[k].g * v;
+            if (k == t.loop_tap) fbv = v;
+        }
+        if (t.fb != 0.0f && t.loop_tap < 0) fbv = read(t.loop_ms * 0.001f * sr_);
+        float wl = w[0], wr = w[1];
+        if (t.am_off >= 0.0f) {
+            // fm1-d50: the VST's tremolo (types 6 and 7): the two sides in counter-phase (envelope correlation -1.00), on its
+            // own rate (am_off) beside the sweep's, its depth from am_m0 at panel depth 0.
+            if (tstride_ == 0) { sq_ = fast_sin(am_phase_); tstride_ = kStride; }
             --tstride_;
-            const float sq = sq_;
-            wl *= 1.0f - m * 0.5f * (1.0f + sq);
-            wr *= 1.0f - m * 0.5f * (1.0f - sq);
+            wl *= 1.0f + am_m_ * sq_;
+            wr *= 1.0f - am_m_ * sq_;
+            am_phase_ += am_inc_;
+            if (am_phase_ >= 1.0f) am_phase_ -= 1.0f;
         }
 
-        buf_[write_] = x + wl * t.feedback;
+        buf_[write_] = x + fbv * t.fb;
         if (++write_ >= kMaxDelay) write_ = 0;
 
         phase_ += inc_;
@@ -367,6 +361,12 @@ public:
     }
 
 private:
+    void set_rates() {
+        const ChorusType& t = kChorusTypes[clamp_index(spec_.type, 8)];
+        inc_ = step_hz(spec_.rate, t.rate_off) / sr_;
+        am_inc_ = t.am_off >= 0.0f ? step_hz(spec_.rate, t.am_off) / sr_ : 0.0f;
+        sw_t_ = -1;   // the swings and the tremolo depth again
+    }
     // fm1-d50 (issue #103) had the reverb's crossfade here, scaled to the plain fade's power, from Synthmania's real D-50 demos (38
     // factory patches on Chorus 1 were narrower than those with the plain fade); the VST's law below keeps that wet share (its
     // dry-to-wet ratio is within 1 dB of it) and adds the VST's level. D5_CHORUS_PLAIN_FADE restores the plain fade.
@@ -417,14 +417,14 @@ private:
     static constexpr int kStride = 4;
     bool primed_ = false;
     int stride_ = 0, tstride_ = 0;
-    float sq_ = 0.0f;
-    float sw_d_ = -1.0f, sw_ms_ = 0.0f;
+    float sq_ = 0.0f, am_m_ = 0.0f;
+    float sw_d_ = -1.0f, sw_ms_[4] = {0, 0, 0, 0};
     int sw_t_ = -1;
-    float dl_[2] = {0, 0}, dr_[2] = {0, 0}, sl_[2] = {0, 0}, sr_step_[2] = {0, 0};
+    float dl_[4] = {0, 0, 0, 0}, step_[4] = {0, 0, 0, 0};
     ChorusSpec spec_{};
     float sr_ = 32000.0f;
-    float phase_ = 0.0f;
-    float inc_ = 0.0f;
+    float phase_ = 0.0f, am_phase_ = 0.0f;
+    float inc_ = 0.0f, am_inc_ = 0.0f;
     float buf_[kMaxDelay] = {};
     int write_ = 0;
 };
