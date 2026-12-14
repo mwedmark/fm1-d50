@@ -64,7 +64,7 @@ K4 bottom right, each with a bar for where it is in its range), and the patch an
 | HOME | The preset browser; held 3 s, the D-50's LCD on or off |
 | K1 to K4 | On the preset browser: K1 the tone balance (Upper / Lower, the joystick's Y), K2 the partial balance of both tones (Partial 1 / 2, the joystick's X), K3 the cutoff and K4 the resonance of all four partials. On a page: its values |
 | SEL | The edit target: ALL (all four partials, both tones), UPPER or LOWER. Pages of the patch or the settings do not use it |
-| EDIT | 1 FILTER: Cutoff, Resonance, Env Depth, Key Follow (TVF). 2 TONE: Tone Balance, Partial Balance, Key Mode, Split Point |
+| EDIT | 1 FILTER: Cutoff, Resonance, Env Depth, Key Follow (TVF). 2 TONE: Tone Balance, Partial Balance, Key Mode, Split Point. 3 PARTIALS: Upper 1, Upper 2, Lower 1, Lower 2 on or off (the tones' Partial Mute) |
 | ENV | 1 FILTER ENV, 2 AMP ENV: Attack (T1), Decay (T2 to T4 together), Sustain (the sustain level), Release (T5) |
 | LFO | Rate, Delay (LFO-1), Pitch Depth (P-Mod LFO depth), Filter Depth (the TVF's LFO depth) |
 | FX | 1 REVERB: Type (its name shows while it turns), Level, Balance, Output Mode. 2 CHORUS: Type, Rate, Depth, Balance. 3 EQ: Low Freq, Low Gain, High Freq, High Gain. 4 EQ Q: High Q |

@@ -853,8 +853,8 @@ static void transfer_start(void)
  * preset browser. A knob of a partial's or a tone's page edits the target SEL chose: ALL (the four partials, both tones), UPPER or
  * LOWER, each byte moved by the step within the D-50's range (a DT1 each: patch_edit), so a patch keeps its own balance between them;
  * the value shown is the target's first partial's or tone's. The bytes are the temporary area's (d5_patch_map.h, docs/D50-FIRMWARE.md). */
-enum { W_NONE, W_PART, W_TONE, W_PATCH, W_SET, W_PART4, W_TONE2 };   /* (W_PART4, W_TONE2: all four partials, both tones, whatever the
-                                                                        * target: the preset browser's) */          /* where a knob's value is: none, the partials, the tone commons, the patch block,
+enum { W_NONE, W_PART, W_TONE, W_PATCH, W_SET, W_PART4, W_TONE2, W_MUTE };   /* (W_PART4, W_TONE2: all four partials, both tones, whatever the
+                                                                        * target: the preset browser's; W_MUTE: a partial's bit of its tone's Partial Mute) */          /* where a knob's value is: none, the partials, the tone commons, the patch block,
                                                            * app.c's own (SET_*) */
 enum { S_NUM, S_NUM1, S_CHASE, S_ONOFF, S_CONTROL, S_STORE, S_LF, S_HF, S_HQ, S_GAIN, S_CURVE, S_KEYMODE, S_NOTE, S_OUTPUT, S_TUNE,
        S_SIGNED, S_XFER, S_XSTATE, S_RTYPE, S_CTYPE, S_SRC, S_DIV, S_CTIME };    /* how a value is shown (S_RTYPE, S_CTYPE: the reverb's and the chorus's
@@ -864,7 +864,7 @@ enum { SET_OUTPUT, SET_VOICES, SET_VCURVE, SET_STORE, SET_CHANNEL, SET_OMNI, SET
 enum { T_ALL, T_UPPER, T_LOWER, T_TARGETS };               /* SEL's edit target (ui.target) */
 enum { CHIP_TARGET, CHIP_PATCH, CHIP_GLOBAL };             /* the header's chip: the target, or what the page edits */
 enum { G_HOME, G_EDIT, G_ENV, G_LFO, G_FX, G_SEQ, G_GLO };
-enum { P_HOME, P_FILTER, P_TONE, P_FENV, P_AENV, P_LFO, P_REVERB, P_CHORUS, P_EQ, P_EQQ, P_CHASE, P_SETUP, P_MIDI, P_MIDI2, P_CLOCK, P_TUNE,
+enum { P_HOME, P_FILTER, P_TONE, P_PARTIALS, P_FENV, P_AENV, P_LFO, P_REVERB, P_CHORUS, P_EQ, P_EQQ, P_CHASE, P_SETUP, P_MIDI, P_MIDI2, P_CLOCK, P_TUNE,
        P_XFER, P_PAGES };
 typedef struct {
     const char *label;
@@ -888,6 +888,9 @@ static const gpage_t pages[P_PAGES] = {
     {"TONE", G_EDIT, CHIP_TARGET,
      {{"TONE BAL", W_PATCH, 33, 1, 0, 100, S_NUM}, {"PARTIAL BAL", W_TONE, 47, 1, 0, 100, S_NUM},
       {"KEY MODE", W_PATCH, 18, 1, 0, 8, S_KEYMODE}, {"SPLIT", W_PATCH, 19, 1, 0, 60, S_NOTE}}},
+    {"PARTIALS", G_EDIT, CHIP_PATCH,                       /* the tone commons' Partial Mute (byte 46: bit 0 partial 1, bit 1 partial 2) */
+     {{"UPPER 1", W_MUTE, 0, 1, 0, 1, S_ONOFF}, {"UPPER 2", W_MUTE, 1, 1, 0, 1, S_ONOFF}, {"LOWER 1", W_MUTE, 2, 1, 0, 1, S_ONOFF},
+      {"LOWER 2", W_MUTE, 3, 1, 0, 1, S_ONOFF}}},
     {"FILTER ENV", G_ENV, CHIP_TARGET,
      {{"ATTACK", W_PART, 22, 1, 0, 100, S_NUM}, {"DECAY", W_PART, 23, 3, 0, 100, S_NUM}, {"SUSTAIN", W_PART, 30, 1, 0, 100, S_NUM},
       {"RELEASE", W_PART, 26, 1, 0, 100, S_NUM}}},
@@ -928,7 +931,8 @@ static const gpage_t pages[P_PAGES] = {
      {{"DATA TRANSFER", W_SET, SET_XFER, 1, 0, 3, S_XFER}, {"SAVE", W_SET, SET_XSTATE, 1, 0, 2, S_XSTATE}, K_NONE, K_NONE}},
 };
 static const uint16_t target_part[4] = {0u, 64u, 192u, 256u};   /* upper 1, upper 2, lower 1, lower 2 in the temporary area */
-static const uint16_t target_tone[2] = {2u * 64u, 5u * 64u};   /* the upper's common, the lower's */
+static const uint16_t target_tone[2] = {2u * 64u, 5u * 64u};
+#define MUTE_AT(i) (target_tone[(i) >> 1] + 46u)            /* the Partial Mute byte of partial i's tone (0..3) */   /* the upper's common, the lower's */
 static uint32_t knob_bytes(const knob_t *k, const uint16_t **at)   /* where the target's bytes of the knob start: the count */
 {
     const uint32_t all = ui.target == T_ALL || k->where == W_PART4 || k->where == W_TONE2;
@@ -961,6 +965,10 @@ static int32_t knob_value(const knob_t *k)
             return -1;
         r = p[6u * 64u + k->byte];
         break;
+    case W_MUTE:                                 /* partial k->byte (0, 1 the upper's, 2, 3 the lower's): on when its bit is set */
+        if (!p)
+            return -1;
+        return p[MUTE_AT(k->byte)] >> (k->byte & 1u) & 1;
     case W_SET:
         switch (k->byte) {
         case SET_OUTPUT: return set.setup & SETUP_OUT_D50 ? 1 : 0;
@@ -1083,6 +1091,16 @@ static void knob_edit(uint32_t slot, const knob_t *k, int32_t step)
     case W_PATCH:
         (void)patch_edit(6u * 64u + k->byte, step, k->lo, k->hi);
         return;
+    case W_MUTE: {                               /* a DT1 of the tone common's byte 46, so WRITE keeps it */
+        const uint8_t *p = d50_patch_bytes();
+        const uint32_t at = MUTE_AT(k->byte), bit = 1u << (k->byte & 1u);
+        if (p) {
+            const uint32_t v = step > 0 ? (p[at] & 3u) | bit : (p[at] & 3u) & ~bit;
+            if (v != p[at])
+                (void)patch_edit(at, (int32_t)v - (int32_t)p[at], 0, 3);
+        }
+        return;
+    }
     case W_SET:
         break;
     default:
