@@ -72,6 +72,7 @@ public:
         spec_ = spec;
         for (int i = 0; i < kVoices; ++i) voices_[i].set_partial_balance(spec.voice.balance);   // fm1-d50: the sounding notes too
         update_lfo_mask();
+        for (int i = 0; i < 3; ++i) lfo_[i].respec(spec.voice.lfo[i]);   // fm1-d50: an edited LFO rate takes effect
         eq_.retune(spec.eq, sr_);
         chorus_.set_type(spec.chorus.type);
         chorus_.set_rate(spec.chorus.rate);

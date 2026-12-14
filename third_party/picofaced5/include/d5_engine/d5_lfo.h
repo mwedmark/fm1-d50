@@ -95,6 +95,13 @@ public:
         restart_delay();
     }
 
+    // fm1-d50: a live edit (DT1 into the temporary area, the editor pages): the new rate, wave, delay and sync, phase kept. The
+    // tone's LFOs were only set up by configure, so an edited rate did nothing until the next program change.
+    void respec(const LfoSpec& spec) {
+        spec_ = spec;
+        inc_ = lfo_rate_hz(spec.rate) / sr_;
+    }
+
     // Sync mode 2: any new note in the tone restarts this LFO's phase and
     // its delay in the voices already sounding.
     void retrigger() {
