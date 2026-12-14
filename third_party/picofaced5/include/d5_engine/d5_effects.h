@@ -392,10 +392,11 @@ private:
 // Medium Large Room 2.0, Large Room 2.1 (its sides inverted, correlation
 // -0.95); the VST's tail decays alike in every band; the short rooms and the
 // gates hide under the source's own 55 dB/s release there, so they only
-// carry an upper bound of about a second. The delays showed the direct
-// copy on the right and the delayed tap on the left, at 0.35..0.5 of it,
-// Delay 248 with the left side inverted; the feedback follows the measured
-// tails (2.7 s at 248 ms, 2.4 s at 252 ms). The Boss loop is stable only
+// carry an upper bound of about a second. The delay types (mode 3) are
+// fm1-d50's reading of the VST with its lines flushed (a short burst, one
+// echo at a time by matched filter): no direct copy on either side, every
+// echo in phase with the dry, the first one at the dry's level at balance
+// 100; tap positions, repeats and gains in the rows. The Boss loop is stable only
 // below fb 0.625 (DC loop gain fb/(1 - 0.375)); the wet column holds the
 // steady-state level of the wet part near -3 dB re the send at balance 1,
 // the delays' right side included.
@@ -403,9 +404,9 @@ struct ReverbType {
     int mode;               // 0 room, 1 hall, 2 plate, 3 tapped delay
     int time;               // Boss feedback index 0..7 (modes 0..2)
     float wet;              // steady-state level normalization
-    float tap_l_ms;         // mode 3: echo positions
-    float tap_r_ms;
-    float fb;               // mode 3: feedback of the trailing echo
+    float tap_l_ms;         // mode 3: the left tap and the loop length; cross: the left line's length
+    float tap_r_ms;         // mode 3: the right tap of the same line; cross: the right line's length
+    float fb;               // mode 3: the loop's feedback; cross: the gain from the left line back into the right
     float gate_ms;          // >0: wet is cut this long after the note starts
     float reverse_ms;       // >0: wet rises over this window, then cuts
     float fb_ov;            // >0, modes 0..2: fine feedback override. The Boss
@@ -413,11 +414,11 @@ struct ReverbType {
                             // decay anchors (measured tail dB/s of the
                             // reference recordings) land between them, so
                             // these interpolate while keeping the geometry.
-    float echo = 1.0f;      // mode 3: gain of the left (delayed) tap, sign =
-                            // its polarity; the right tap is the direct copy
+    float echo = 1.0f;      // mode 3: gain of the left tap (cross: of the
+                            // left line's echoes); the right side is at 1
     float pol_r = 1.0f;     // polarity of the right wet side (-1 inverts)
-    bool cross = false;     // fm1-d50 (#9): mode 3, a ping-pong: the echoes go left, right, left .. (a recording of a real D-50's
-                            // Cross Delay bounces between the sides); tap_l_ms the left line, tap_r_ms the right (0: as the left)
+    bool cross = false;     // fm1-d50 (#9): mode 3, a ping-pong: the echoes go right, left, right .. (VST; a recording of a real
+                            // D-50's Cross Delay bounces between the sides); tap_l_ms the left line, tap_r_ms the right (0: as the left)
     float pre_ms = 0.0f;    // fm1-d50 (#9): modes 0..2, the pre-delay: the send reaches the room this long after the note (0: none, no
                             // cost). At most about 54 ms at 32 kHz (the free words of the first pool segment). Nothing is measured yet:
                             // all types are 0 until a reference gives the first reflection's time. The gates follow the undelayed send.
@@ -436,20 +437,20 @@ inline constexpr ReverbType kReverbTypes[32] = {
     {0, 3, 1.00f,   0,   0, 0.0f,   0.0f,   0.0f, 0.3000f}, //  8 Medium Room  (VST: under the 55 dB/s source; 1.0 s)
     {1, 2, 1.15f,   0,   0, 0.0f,   0.0f,   0.0f, 0.4000f}, //  9 Medium Large Room (VST late tail 2.0 s)
     {0, 3, 0.92f,   0,   0, 0.0f,   0.0f,   0.0f, 0.4450f, 1.0f, -1.0f}, // 10 Large Room (VST late tail 2.1 s, sides inverted, corr -0.95)
-    {3, 0, 1.20f, 102,   0, 0.50f,  0.0f,   0.0f, 0.0000f, -0.5f}, // 11 Single Delay (102 ms; as 20)
-    {3, 0, 1.20f, 180,   0, 0.30f,  0.0f,   0.0f, 0.0000f,  0.35f, 1.0f, true}, // 12 Cross Delay (180 ms; VST: right direct, left 180, tail under the source)
-    {3, 0, 1.20f, 224,   0, 0.40f,  0.0f,   0.0f, 0.0000f,  0.40f, 1.0f, true}, // 13 Cross Delay (224 ms; as 23)
-    {3, 0, 1.20f, 148, 256, 0.40f,  0.0f,   0.0f, 0.0000f,  0.40f, 1.0f, true}, // 14 Cross Delay (148 ms; as 23)
+    {3, 0, 1.00f, 113.7f, 112.6f, 0.00f, 0.0f, 0.0f, 0.0000f, 1.00f}, // 11 Single Delay (VST: left 113.7, right 112.6, no repeat)
+    {3, 0, 1.00f, 179.9f, 180.1f, 0.09f, 0.0f, 0.0f, 0.0000f, 0.30f, 1.0f, true}, // 12 Cross Delay (VST: R 180.1, L 360.0 x0.30, R 540 x0.09)
+    {3, 0, 1.00f, 225.0f, 225.1f, 0.13f, 0.0f, 0.0f, 0.0000f, 0.36f, 1.0f, true}, // 13 Cross Delay (VST: R 225.1, L 450.1 x0.36, R 675 x0.13)
+    {3, 0, 1.00f, 297.0f, 148.6f, 0.19f, 0.0f, 0.0f, 0.0000f, 0.75f, 1.0f, true}, // 14 Cross Delay (VST: R 148.6, L 445.6 x0.75, R 594 x0.19)
     {1, 3, 1.05f,   0,   0, 0.0f, 200.0f,   0.0f, 0.0000f}, // 15 Short Gate (200 ms)
     {1, 3, 1.05f,   0,   0, 0.0f, 480.0f,   0.0f, 0.0000f}, // 16 Long Gate (480 ms)
     {1, 5, 0.89f,   0,   0, 0.0f,   0.0f,   0.0f, 0.5000f, 1.0f, 1.0f, false, 0.0f, 0.85f}, // 17 Bright Hall (2.7 s, easier damping x0.85)
     {1, 6, 0.80f,   0,   0, 0.0f,   0.0f,   0.0f, 0.4600f, 1.0f, 1.0f, false, 0.0f, 1.25f}, // 18 Large Cave (dark: loop damping x1.25, T60 4.4; fb < 0.53 or it rings)
     {2, 5, 0.77f,   0,   0, 0.0f,   0.0f,   0.0f, 0.0000f}, // 19 Steel Pan (plate, metallic)
-    {3, 0, 1.20f, 248,   0, 0.53f,  0.0f,   0.0f, 0.0000f, -0.5f}, // 20 Delay (248 ms; VST: right direct, left inverted, T60 2.7)
-    {3, 0, 1.20f, 338,   0, 0.53f,  0.0f,   0.0f, 0.0000f, -0.5f}, // 21 Delay (338 ms; as 20)
-    {3, 0, 1.20f, 157,   0, 0.40f,  0.0f,   0.0f, 0.0000f,  0.40f, 1.0f, true}, // 22 Cross Delay (157 ms; as 23)
-    {3, 0, 1.20f, 252,   0, 0.48f,  0.0f,   0.0f, 0.0000f,  0.45f, 1.0f, true}, // 23 Cross Delay (252 ms; VST: right direct, left 252 in phase, T60 2.4)
-    {3, 0, 1.20f, 274, 137, 0.40f,  0.0f,   0.0f, 0.0000f,  0.40f, 1.0f, true}, // 24 Cross Delay (274 ms; as 23)
+    {3, 0, 1.00f, 248.0f, 12.3f, 0.50f, 0.0f, 0.0f, 0.0000f, 0.50f}, // 20 Delay (VST: L 248.5 x0.5 and repeats x0.5; R 12.3 x1 then the same)
+    {3, 0, 1.00f, 343.2f, 337.6f, 0.31f, 0.0f, 0.0f, 0.0000f, 1.00f}, // 21 Delay (VST: L 343.2, R 337.6, repeats x0.31)
+    {3, 0, 1.00f, 157.5f, 156.6f, 0.13f, 0.0f, 0.0f, 0.0000f, 0.36f, 1.0f, true}, // 22 Cross Delay (VST: R 156.6, L 314.1 x0.36, R 472 x0.13)
+    {3, 0, 1.00f, 253.1f, 253.2f, 0.19f, 0.0f, 0.0f, 0.0000f, 0.44f, 1.0f, true}, // 23 Cross Delay (VST: R 253.2, L 506.3 x0.44, R 760 x0.19)
+    {3, 0, 1.00f, 137.2f, 274.6f, 0.42f, 0.0f, 0.0f, 0.0000f, 0.89f, 1.0f, true}, // 24 Cross Delay (VST: R 274.6, L 411.8 x0.89, R 686 x0.42)
     {1, 4, 0.98f,   0,   0, 0.0f, 300.0f,   0.0f, 0.0000f}, // 25 Gate Reverb
     {1, 4, 0.98f,   0,   0, 0.0f,   0.0f, 360.0f, 0.0000f}, // 26 Reverse Gate (360 ms)
     {1, 4, 0.98f,   0,   0, 0.0f,   0.0f, 480.0f, 0.0000f}, // 27 Reverse Gate (480 ms)
@@ -699,6 +700,8 @@ public:
             tap_r_ = static_cast<int>(t.tap_r_ms * 0.001f * sr) + 1;
             const bool sync = sync_ms_ > 0.0f;   // fm1-d50: Delay sync (set_sync): the lines as long as the memory allows, the taps from it
             tap_fb_ = t.fb;
+            tap_l_own_ = tap_l_;
+            tap_r_own_ = tap_r_;
             cross_ = t.cross;
             cross_r_ = 0.0f;
             if (cross_) {
@@ -750,6 +753,12 @@ public:
         const int n = static_cast<int>(sync_ms_ * 0.001f * sr_) + 1;
         if (tap_line_.size_ >= 2) tap_l_ = n < tap_line_.size_ - 1 ? n : tap_line_.size_ - 1;
         if (cross_ && tap_line2_.size_ >= 2) tap_r_ = n < tap_line2_.size_ - 1 ? n : tap_line2_.size_ - 1;
+        // fm1-d50: a plain delay's right tap keeps its distance from the left (Delay 338: 5.6 ms ahead); a short one (Delay 248's
+        // 12.3 ms) is no echo and stays where it is
+        if (!cross_ && tap_r_own_ > tap_l_own_ / 2) {
+            const int r = tap_l_ - (tap_l_own_ - tap_r_own_);
+            tap_r_ = r < 1 ? 1 : r;
+        }
     }
 
 #ifdef D5_REVERB_EXTERNAL_POOL
@@ -858,20 +867,27 @@ public:
         } else if (cross_) {
             // fm1-d50 (#9): the ping-pong. The left line takes the send and the right line's echo, the right line the left's: the echoes
             // come left (T), right (2T), left (3T) .., each one fb under the last; the right side also passes the send direct, as before.
-            tap_line_.put(x + tap_fb_ * cross_r_);
-            tap_line_.next();
-            const float lo = tap_line_.at(tap_l_);
-            tap_line2_.put(tap_fb_ * lo);
+            // fm1-d50: as the VST measures every cross delay (a burst, its lines flushed): the right line takes the send and the left
+            // line's echo, the left line the right's output. Echoes come right (tap_r), left (tap_r + tap_l, x echo), right (x fb) ..;
+            // no direct copy on either side.
+            const float xt = kTapSend * send;
+            tap_line2_.put(xt + tap_fb_ * cross_r_);
             tap_line2_.next();
-            cross_r_ = tap_line2_.at(tap_r_);
-            wl = echo_ * lo;
-            wr = x + echo_ * cross_r_;
+            const float ro = tap_line2_.at(tap_r_);
+            tap_line_.put(ro);
+            tap_line_.next();
+            cross_r_ = tap_line_.at(tap_l_);     // the left line's echo (fed back to the right)
+            wl = echo_ * cross_r_;
+            wr = ro;
         } else {
             // Tapped delay: one line, two read positions, the left tap feeds
             // back so cross delays alternate sides.
             // fm1-d50: through reverb_store, as the other lines: with D5_REVERB_INT16 the plain assignment truncated the float to 0 and the
             // delay types (11-14, 20-24, 28-30) were silent on the FM-1 (issue #9)
-            tap_line_.put(x + tap_fb_ * tap_line_.at(tap_l_));
+            // fm1-d50: the loop is tap_l long; the right side reads its own tap of the same line (VST: Delay 338's right echoes sit
+            // 5.6 ms ahead of the left's, the width of that type; Delay 248's right side is the send 12.3 ms late, then the repeats).
+            const float xt = kTapSend * send;
+            tap_line_.put(xt + tap_fb_ * tap_line_.at(tap_l_));
             tap_line_.next();
             wl = echo_ * tap_line_.at(tap_l_);
             wr = tap_line_.at(tap_r_);
@@ -936,6 +952,8 @@ public:
     }
 
 private:
+    // fm1-d50: the delay types' send, so that their first echo is the dry's level at balance 100 (half of it at 50), as on the VST
+    static constexpr float kTapSend = 0.5f;
     static constexpr int kPool = 21000;  // floats: 3x1950 allpass, 1050 entrance, 3x4600 combs (up to 20700), or 16.2k tap line
 #ifndef D5_REV_EARLY
 #define D5_REV_EARLY 2.2f
@@ -992,11 +1010,12 @@ private:
     ReverbLine tap_line_;
     ReverbLine tap_line2_;                // fm1-d50: the right line of a ping-pong (cross_)
     bool cross_ = false;
-    float cross_r_ = 0.0f;              // the right line's last echo, fed back to the left
+    float cross_r_ = 0.0f;              // the left line's last echo, fed back to the right
     int tap_entr_ = 0, tap_ol_[3] = {0, 0, 0}, tap_or_[3] = {0, 0, 0};
     int tap_l_ = 0, tap_r_ = 0;
     float sync_ms_ = 0.0f;              // fm1-d50: set_sync's echo, 0 the type's own
     float tap_fb_ = 0.0f;
+    int tap_l_own_ = 0, tap_r_own_ = 0; // fm1-d50: the type's own taps (sync_taps keeps a plain delay's right tap at its distance)
     float echo_ = 1.0f;
     float pol_r_ = 1.0f;
     static constexpr int kIdleSamples = 16000;   // fm1-d50: see process
