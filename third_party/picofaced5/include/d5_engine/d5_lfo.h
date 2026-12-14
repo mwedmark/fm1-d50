@@ -138,6 +138,22 @@ public:
         // never reaching the static level), the random value is uniform
         // over the full +/-1 and holds for HALF a period (its spread
         // equals the triangle's on every route).
+        // fm1-d50: the EPROM agrees on every shape (v2.10/v1.06 kernel
+        // 0x16C1-0x1728, called from the tick loop at 0x1534). The phase
+        // word counts DOWN by the rate table per tick; triangle =
+        // 2*(0x3FFF-p) below 0x8000 and 2*(p-0xC000) above, sawtooth =
+        // p-0x8000, square = 0x7FFF while p >= 0x8000 else 0, random =
+        // a word read from memory at TM0+0x400 whenever bit 15 of the
+        // phase flips (twice per period). A sync restart (0x1655) loads
+        // p = 0xFFFF, the top of every wave. Rendered against the VST at
+        // rate 40 (tri, saw, square, synced) the pitch tracks match within
+        // a few cents over two periods. Two details where the ROM and the
+        // VST differ, the VST kept: the ROM holds a synced random wave at
+        // +max for its first half period (the VST starts elsewhere), and
+        // a patch load (0x1729) sets every free-running phase to the top,
+        // where the VST sits half a cycle in. The delay law matches the
+        // VST within 15 ms at delays 30..80 (the ROM counts to 0x3F00,
+        // i.e. 1008 not 1024 ticks at delay 100; the VST is nearer 1024).
         switch (spec_.wave) {
             case LfoWave::kSawtooth: v = 1.0f - 2.0f * phase_; break;
             case LfoWave::kSquare:   v = phase_ < 0.5f ? 1.0f : 0.0f; break;
