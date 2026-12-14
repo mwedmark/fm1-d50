@@ -922,9 +922,13 @@ public:
         // at 25 re 50, dry -7 dB at 75 re 0, both flat on their other half.
         // The old x^1.8 amount curve on a 1-b/b mix was 15 dB short of wet
         // at 25 and 50 -- the bank's median balance is 40.
+        // fm1-d50: the wet keeps rising above 50, linearly to twice its level at 50. Measured on the VST with its delay lines flushed
+        // before each render (pedalboard's reset leaves the previous render in them, which is what read as a flat top half): the
+        // tail energy of a short burst rises +6.3 dB from 50 to 100 on Medium Hall (+6.0 on Delay 338), +3.7 dB 50 to 75, and the
+        // first echo of Delay 338 is 0.25 / 0.50 / 0.75 / 1.00 of the dry at 25 / 50 / 75 / 100. The dry half was right.
         const float b = clamp01(spec_.balance);
         const float dry = b > 0.5f ? 2.0f * (1.0f - b) : 1.0f;
-        const float wet = b < 0.5f ? 2.0f * b : 1.0f;
+        const float wet = 2.0f * b;
         l = xl * dry + wl * wet * wet_ * g;
         r = xr * dry + pol_r_ * wr * wet * wet_ * g;
         if (send == 0.0f && (wl < 0.0f ? -wl : wl) + (wr < 0.0f ? -wr : wr) < 1e-5f) { if (idle_ < kIdleSamples) ++idle_; }
