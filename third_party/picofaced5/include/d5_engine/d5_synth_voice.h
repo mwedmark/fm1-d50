@@ -255,6 +255,19 @@ public:
 // fm1-d50: the panel's pulse width reaches the register as round(2.56 x panel), not the EPROM table's round(2.55 x panel):
 // Roland's D-50 VST puts the pulse's spectral nulls of panel 60 / 80 one register unit narrower (sqr n48: h32 -70 dB at 60,
 // h18 at 80), which only 60, 80 and 100 (clamped at 255) tell apart from 2.55.
+// fm1-d50: the resonance's 0.63 (-4 dB) under munt's law holds only low in the filter's range. The suite's resonance-20 saws
+// at higher cutoffs (cutoff 60..100 note 60, cutoff 50..60 note 72 with key follow) ring at munt's full level; applied
+// everywhere, the 0.63 left their peak harmonics 2..2.6 dB low. The factor now opens from 0.63 to 1 over chip cutoff 130..155
+// (after the fade-in at 128..144). Suite 464 / 787.3 -> 467 / 768.8; 1.0 everywhere gave 465 / 768.0.
+#ifndef D5_RES_CVLAW
+#define D5_RES_CVLAW 1
+#endif
+#ifndef D5_RES_CVA
+#define D5_RES_CVA 130.0f
+#endif
+#ifndef D5_RES_CVB
+#define D5_RES_CVB 155.0f
+#endif
 #ifndef D5_PW_SCALE
 #define D5_PW_SCALE 256.0f
 #endif
@@ -267,7 +280,13 @@ public:
         // self-oscillate (saw, cutoff 50, note 36: peak +7.1 / +19.8 / +25.4 / +28.0 / +36.0 dB at 10 / 20 / 24 / 26 / 30).
         {
             const float up = res_ > 27.0f ? (res_ - 27.0f) * 0.25f : 0.0f;
-            res_amp_ *= 0.63f + 0.37f * (up > 1.0f ? 1.0f : up);
+#ifndef D5_RES_LOW
+#define D5_RES_LOW 0.63f
+#endif
+            res_low_ = D5_RES_LOW + (1.0f - D5_RES_LOW) * (up > 1.0f ? 1.0f : up);
+#if !D5_RES_CVLAW
+            res_amp_ *= res_low_;
+#endif
         }
 #ifdef D5_DBG_RES_AMP_MUL
         res_amp_ *= D5_DBG_RES_AMP_MUL;
@@ -422,6 +441,12 @@ public:
 #define D5_RES_FADE_SPAN 16.0f
 #endif
                 if (cv < 128.0f + D5_RES_FADE_SPAN) res_amp_eff_ *= (cv - 128.0f) * (1.0f / D5_RES_FADE_SPAN);
+#if D5_RES_CVLAW
+                {
+                    const float u = (cv - D5_RES_CVA) * (1.0f / (D5_RES_CVB - D5_RES_CVA));
+                    res_amp_eff_ *= u <= 0.0f ? res_low_ : (u >= 1.0f ? 1.0f : res_low_ + (1.0f - res_low_) * u);
+                }
+#endif
             }
         } else if (cv < 128.0f) {
             atten_ = cv < kCutoffFloor ? 0.0f : fast_exp2(-0.125f * (128.0f - cv));
@@ -697,6 +722,7 @@ private:
     float res_b_neg_ = 0.0f;       //     chip decays a quarter faster
     float res_ = 1.0f;
     float res_amp_ = 0.0f;
+    float res_low_ = 1.0f;
     float res_amp_eff_ = 0.0f;
     float res_decay_f_ = 8.0f;
     bool mod_primed_ = false;      // fm1-d50: block_mod's memo
