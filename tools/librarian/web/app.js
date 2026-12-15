@@ -346,6 +346,7 @@ async function findDevice() {
 async function selectBank(b) {
   const ch = midi.dev & 15;
   midi.out.send([0xB0 | ch, 0, b]); midi.out.send([0xC0 | ch, 0]);
+  midi.bank = b;
   await sleep(400);
 }
 async function sendDt1(at, bytes, gap = 40, onStep) {
@@ -406,9 +407,11 @@ function renderDev() {
     drop: async (p) => {
       if (!drag) return;
       const src = await dragRaw();
-      if (src.length === PATCH) b.raw.set(src, p * PATCH);
-      else putBank(dev.tab, src);
-      renderDev();
+      if (src.length === PATCH) {
+        b.raw.set(src, p * PATCH);
+        renderDev();
+        if ($('live').checked) await sendSlot(dev.tab, p);
+      } else putBank(dev.tab, src);
     },
   });
   else $('devgrid').textContent = '';
@@ -420,6 +423,36 @@ function renderDev() {
   room();
 }
 function putBank(i, raw) { dev.banks[i].raw = raw.slice(); renderDev(); }
+
+// one patch at a time (the "Send at once" box): a DT1 of its 448 bytes into the bank's slot, the bank chosen first, then a program
+// change to it so it plays. Bank I keeps it (the FM-1 saves its internal memory): read back, the slot is no longer amber. A card bank
+// (2..9) holds it only until another bank is chosen: Write stores it in the data region.
+const sendQ = [];
+let sending = false;
+async function sendSlot(i, p) {
+  if (!midi.out || !dev.banks[i]) return;
+  sendQ.push([i, p]);
+  if (sending) return;
+  sending = true;
+  try {
+    while (sendQ.length) {
+      const [bi, sp] = sendQ.shift();
+      const raw = dev.banks[bi].raw, patch = raw.slice(sp * PATCH, sp * PATCH + PATCH), name = `${label(bi)}-${num(sp)} ${nameOf(raw, sp)}`;
+      await selectBank(bi);                                    // (always: the FM-1's own bank may have changed)
+      await sendDt1(INTERNAL + sp * PATCH, patch, 40);
+      midi.out.send([0xC0 | (midi.dev & 15), sp]);
+      if (bi === 0) {
+        await sleep(300);
+        const back = await rq1(INTERNAL + sp * PATCH, PATCH);
+        if (back && eq(back, patch)) {
+          if (dev.orig[0]) dev.orig[0].set(patch, sp * PATCH);
+          say(`Sent ${name}: stored in bank I.`, 'ok');
+        } else say(`Sent ${name}, but it did not read back the same: try again or Write.`, 'bad');
+      } else say(`Sent ${name}: playing on the FM-1, kept until another bank is chosen. Write stores card banks (~2 min).`);
+      renderDev();
+    }
+  } catch (e) { say('Sending failed: ' + e.message, 'bad'); } finally { sending = false; }
+}
 let roomSeq = 0;
 async function room() {
   const seq = ++roomSeq, m = $('meter');

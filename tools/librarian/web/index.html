@@ -89,7 +89,8 @@
   </section>
   <section>
     <h2>FM-1 <span class="r"><button id="addbank" disabled title="A new card bank (a copy of the one shown)">+ bank</button>
-      <button id="delbank" disabled title="Remove the card bank shown (not bank I)">− bank</button></span></h2>
+      <button id="delbank" disabled title="Remove the card bank shown (not bank I)">− bank</button>
+      <label title="Each patch dropped on an FM-1 slot goes to the FM-1 at once (bank I keeps it; banks 2..9 until Write)"><input type="checkbox" id="live" checked> Send at once</label></span></h2>
     <div class="tabs" id="tabs"></div>
     <div class="info" id="devinfo">Connect the FM-1 and read it. Bank I is the internal memory (written by SysEx and kept); banks 2..9 are the
       data region's, written with the samples (about two minutes).</div>

@@ -18,6 +18,9 @@ in the browser and stay on your computer. Use Chrome or Edge (Web MIDI with SysE
   more.
 - **Drag and drop**: patches from the library onto the FM-1's slots, or a whole bank onto one of its bank tabs; `+ bank` and
   `− bank` change how many card banks the FM-1 holds (up to 9, as long as the data region has room; the meter shows it).
+- **Send at once** (on by default): each patch dropped on an FM-1 slot goes to the FM-1 straight away, one by one: its bank is
+  chosen, the patch's 448 bytes go into the slot by DT1, and a program change plays it. In bank I the FM-1 keeps it (the page reads
+  the slot back and clears its amber mark); in a card bank (2..9) it lasts until another bank is chosen, and Write stores it.
 - **Write changes to FM-1**: bank I (the internal memory) by DT1, kept in the FM-1's flash; banks 2..9 by writing the data region
   again, the samples and the banks, from the page (fm1-base's resource-region protocol, `web/fm1res.js`; about two minutes, with
   the FM-1 stopped). Then the page reads the FM-1 back and says whether everything matches.

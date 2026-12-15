@@ -193,6 +193,7 @@ const FAKE = `(() => {
     check(await ev(`document.getElementById('log').textContent.includes('channel 4')`), 'the device number found');
     await ev(`document.querySelectorAll('#lib details').forEach(d => d.open = true); [...document.querySelectorAll('#lib .bank')].find(b => b.title === ${JSON.stringify(files[3])}).click()`);
     check(await until(`document.querySelectorAll('#libgrid .slot').length === 64`), 'a library bank opens with 64 patches');
+    await ev(`document.getElementById('live').checked = false`);   // (the batch write first; Send at once below)
     await drag(`document.querySelectorAll('#libgrid .slot')[4]`, `document.querySelectorAll('#devgrid .slot')[0]`);
     const want = await ev(`document.querySelectorAll('#libgrid .slot')[4].querySelector('.t').textContent`);
     check(await until(`document.querySelectorAll('#devgrid .slot')[0].querySelector('.t').textContent === ${JSON.stringify(want)} && document.querySelectorAll('#devgrid .slot.chg').length === 1`), `drop a patch into bank I slot 11 (${want})`);
@@ -209,6 +210,22 @@ const FAKE = `(() => {
       return p.banks.length === 3 && b2.length === lib.length && b2.every((x, i) => x === lib[i]); })()`), 'the region holds 3 banks, bank 2 = the dropped bank');
     check(await ev(`__fm1.dt1 >= 112 && D50B.patchName(__fm1.banks[0], 0)`) === want, 'bank I by 112 DT1s: slot 11 holds the dropped patch');
     check((await status()).endsWith('everything matches.'), 'read back: everything matches');
+
+    // Send at once: one patch into bank I (stored and read back), one into card bank 2 (on the FM-1 until Write)
+    await ev(`document.getElementById('live').checked = true`);
+    const dt0 = await ev('__fm1.dt1');
+    await drag(`document.querySelectorAll('#libgrid .slot')[5]`, `document.querySelectorAll('#devgrid .slot')[1]`);
+    const want5 = await ev(`document.querySelectorAll('#libgrid .slot')[5].querySelector('.t').textContent`);
+    check(await until(`document.getElementById('status').textContent.includes('stored in bank I')`, 20000), 'send at once, bank I: ' + await status());
+    check(await ev(`__fm1.dt1 - ${dt0} === 2 && D50B.patchName(__fm1.banks[0], 1) === ${JSON.stringify(want5)} && !document.querySelector('#devgrid .slot.chg')`),
+      `bank I slot 12 = ${want5} by 2 DT1s, not amber`);
+    await ev(`document.querySelectorAll('#tabs .tab')[1].click()`);
+    await drag(`document.querySelectorAll('#libgrid .slot')[6]`, `document.querySelectorAll('#devgrid .slot')[2]`);
+    const want6 = await ev(`document.querySelectorAll('#libgrid .slot')[6].querySelector('.t').textContent`);
+    check(await until(`document.getElementById('status').textContent.includes('kept until another bank is chosen')`, 20000), 'send at once, card bank 2: ' + await status());
+    check(await ev(`__fm1.cur === 1 && D50B.patchName(__fm1.banks[1], 2) === ${JSON.stringify(want6)} && document.querySelectorAll('#devgrid .slot.chg').length === 1`),
+      `card bank 2 slot 13 = ${want6} on the FM-1, amber until Write`);
+    await ev(`document.getElementById('revert').click(); document.querySelectorAll('#tabs .tab')[0].click()`);
 
     // the FM-1 playing: it refuses the region
     await ev(`__fm1.playing = true`);
