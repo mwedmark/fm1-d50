@@ -590,21 +590,22 @@ private:
         // whereas gating only the direct path is exactly the classic trick
         // of hiding the carrier and keeping the metallic product. Muting
         // partial 2 kills it (Roland's VST: P1 alone has no sidebands).
-        // fm1-d50: the product is of the partials with their DC, less the pure DC x DC term the AC-coupled out never passes --
-        // and with the DC the other way round: the VST's leak terms (one pulse's DC times the other partial) have the opposite
-        // sign to the raw partials'. Roland's D-50 VST, ring only, every pair of square PW 0 / 60 / 90 and saw PW 0 / 60: the
-        // level does not follow the pulses' width (a +-1 pulse times a +-1 pulse is +-1), within 0.7 dB here for all 25 pairs,
-        // where the DC-free product was 5 / 9 / 22 dB short for one, two narrow pulses. Both partials on: structure 2, squares
-        // PW 24 x 37, balance 33 / 50, P1 and the ring add within 0.5 dB of each alone (with the raw DC's sign the leak cancelled
-        // P1 by 1.8 / 2.8 dB); structure 4, PCM 85 x square PW 60 / 90: -0.4 dB (raw sign -4.6 / -4.9). Inverting the whole
-        // product or the square partial instead breaks structure 4 / 7 with a sawtooth or PCM, or a plain saw + square.
+        // fm1-d50: the product is of the partials with their DC, less the pure DC x DC term the AC-coupled out never passes.
+        // Roland's D-50 VST, ring only, every pair of square PW 0 / 60 / 90 and saw PW 0 / 60: the level does not follow the
+        // pulses' width (a +-1 pulse times a +-1 pulse is +-1), within 0.7 dB of the raw product for all 25 pairs, where the
+        // DC-free product was 5 / 9 / 22 dB short for one, two narrow pulses. With both partials on, the leak terms (one pulse's
+        // DC times the other partial) come out against the direct partial: structure 2, squares PW 24 x 37, balance 33 / 50, P1
+        // and the ring add within 0.5 dB of each alone with the product inverted (as it was: -2.3 / -3.3 dB); structure 4, PCM 85
+        // x square PW 60 / 90: -0.5 dB with the square's DC turned round (a - 2 dc; raw -4.6 / -4.9). Two synth partials: the
+        // raw product inverted (ring_gain_ < 0, ring_dck_ 0); one: the DC turned round (ring_dck_ 2) -- inverting the whole
+        // product there broke structures 4 / 7 with a sawtooth or PCM partner (suite 2.5 -> 6.0, 1.9 -> 8.8).
         // The level sits above the plain product of our 0.5-scaled partials: +3.3 dB with two synth partials, +2.5 with one,
         // +0.2 for PCM x PCM, on every pitch pair, velocity and envelope level tried (the ratio to P1's direct output was
         // measured, so it tracks both TVAs).
         float second;
         if (ring_) {
             second = (spec_.partials_on & 0x2)
-                         ? ring_gain_ * ((a_raw - 2.0f * dca_raw) * (b_raw - 2.0f * dcb_raw) - dca_raw * dcb_raw) : 0.0f;
+                         ? ring_gain_ * ((a_raw - ring_dck_ * dca_raw) * (b_raw - ring_dck_ * dcb_raw) - dca_raw * dcb_raw) : 0.0f;
         } else {
             second = b - dcb;
         }
@@ -619,7 +620,8 @@ private:
         const int ns = (st.p1 == PartialType::kSynth) + (st.p2 == PartialType::kSynth);
         // fm1-d50: with the PCM partials 2.4 dB down (kPcmScale) the products with PCM in them come back up: one PCM 1.33 -> 1.63,
         // PCM x PCM 1.0 -> 1.58 (the VST's ring alone, partial 1 muted, structures 4 / 5 / 7: -1.9 / -1.6 / -4.0 dB short before).
-        ring_gain_ = ns == 2 ? 1.46f : (ns == 1 ? 1.63f : 1.58f);
+        ring_gain_ = ns == 2 ? -1.46f : (ns == 1 ? 1.63f : 1.58f);
+        ring_dck_ = ns == 2 ? 0.0f : 2.0f;   // see mix(): two synth partials, the raw product inverted; one, the DC turned round
         // The firmware's balance curve (EPROM bank code 0xB450): the
         // quieter side falls linearly to zero, the louder side RISES from
         // the 80/80 center to 100 at full tilt -- a +2 dB emphasis the
@@ -645,7 +647,7 @@ public:
     }
 private:
     bool p1_pcm_ = false, p2_pcm_ = false, ring_ = false;
-    float ring_gain_ = 1.0f, w1_ = 1.0f, w2_ = 1.0f;
+    float ring_gain_ = 1.0f, ring_dck_ = 2.0f, w1_ = 1.0f, w2_ = 1.0f;
 
     D5_INL static float lfo_value(const float l[3], const LfoRoute& r) {
         const int i = (r.lfo < 0 || r.lfo > 2) ? 0 : r.lfo;
