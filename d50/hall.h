@@ -40,8 +40,11 @@ struct Params {
     uint8_t mod = 15;           // %, the LFOs' depth and the spin
 };
 
+// The wet's level against the D-50 reverb's (test_hall). 1.30 (+2.3 dB), not 1.0, since 9435030 refitted Medium Hall's wet to
+// Roland's D-50 VST (+2.4 dB): the hall keeps the place it had beside the D-50's reverb (a burst -0.7 dB against Medium Hall,
+// a pad's tail 0.0 dB against the factory patch's reverb), where 1.0 left it -3.1 / -2.9 dB (now -0.8 / -1.8).
 #ifndef D5_HALL_GAIN
-#define D5_HALL_GAIN 1.0f                // the wet's level against the D-50 reverb's (hall_test)
+#define D5_HALL_GAIN 1.30f
 #endif
 constexpr float kFs = 16000.0f;                 // the internal rate
 constexpr float kQ = 16384.0f;                  // the lines' scale, Q14 (+-2.0): full-level noise into 50 m and 10 s peaks at 1.6 (test_hall)
