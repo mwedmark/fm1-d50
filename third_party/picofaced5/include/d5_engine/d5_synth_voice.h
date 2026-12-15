@@ -252,7 +252,13 @@ public:
         // at note 48: panel 10 / 30 / 70 (25.5 / 76.5 / 178.5 unrounded) null h8 / h14 3..5 dB deeper than the unrounded duty did;
         // the register rounds half up (+0.5 everywhere broke panel 0 / 20 / 40, plain truncation 10 / 30 / 70).
         // (pulse_width is byte / 100 in float: 0.1f * 255 reads 25.499998, hence the 1e-3 before the cut)
-        float pw255 = static_cast<float>(static_cast<int>(spec.pulse_width * 255.0f + 0.501f))
+// fm1-d50: the panel's pulse width reaches the register as round(2.56 x panel), not the EPROM table's round(2.55 x panel):
+// Roland's D-50 VST puts the pulse's spectral nulls of panel 60 / 80 one register unit narrower (sqr n48: h32 -70 dB at 60,
+// h18 at 80), which only 60, 80 and 100 (clamped at 255) tell apart from 2.55.
+#ifndef D5_PW_SCALE
+#define D5_PW_SCALE 256.0f
+#endif
+        float pw255 = static_cast<float>(static_cast<int>(spec.pulse_width * D5_PW_SCALE + 0.501f))
                       + (vel127 - 64.0f) * spec.pw_velo;
         pw255_ = pw255 < 0.0f ? 0.0f : (pw255 > 255.0f ? 255.0f : pw255);
         res_ = spec.resonance * 30.0f + 1.0f;              // chip range 1..31
