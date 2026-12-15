@@ -24,7 +24,9 @@ It is a work in progress. This README describes what works now and will grow wit
 - **The D-50's sound:**
   - 16 voices at 32 kHz, resampled to the FM-1's 44.1 kHz.
   - Every key mode (Whole, Dual, Split, Separate and their Solo variants), with the D-50's reverb, chorus and EQ.
-  - The CPU runs at 396 MHz. A guard fades a voice out before the audio would drop out.
+  - The CPU runs at 396 MHz. A guard fades a voice out before the audio would drop out, and a voice budget, measured as the patch plays,
+    keeps the voices to what fits the time: a big chord played again or changed reuses the last one's voices instead of piling up on
+    tails still ringing (which made a click at every chord change, XCHORD's above all). Its cap shows as LIMIT on the screen.
 - **Six banks, 384 patches:** the factory card and the PN-D50 card library.
 - **Playing:**
   - **Velocity**, from the FM-1's keys.
@@ -257,7 +259,7 @@ A save takes about a second; held notes end when it starts. It writes the flash 
 **Setup** (GLO, the first page): the FM-1's own settings, which a D-50 has not; kept with SAVE. K1 is **Output** (above), K4 **Store**, Auto or
 SAVE (above). K2 is **Voices**, the polyphony cap: each tone's voices at most, 1 to 16 (16 at start, the D-50's own: 16 notes in Whole, 8 a
 tone in the other key modes). It holds over a program change; voices over a lower cap sound on to their release. The CPU guard, which takes a
-voice away when the load is too high, never goes above it. K3 is **VCrv**, the velocity curve of the FM-1's keys, -5 to +5 (0 at start, as
+voice away when the load is too high, and the voice budget (above) never go above it. K3 is **VCrv**, the velocity curve of the FM-1's keys, -5 to +5 (0 at start, as
 measured): + makes a hard strike needed for the top velocities, - reaches them with less. It acts on the 20 sensed keys (F3 to C5); the
 top row's keys and MIDI in keep their velocity.
 

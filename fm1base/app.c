@@ -138,6 +138,7 @@ static inline __attribute__((always_inline)) int32_t sat24(int32_t v) { return v
 /* the profiling (d50.cpp FM1_D50_PROF): [8] the conversion and resampling here; plat_ticks24 (TIMER4, 24 MHz, d50.cpp's clock) */
 extern volatile uint32_t d50_prof_sum[9];
 extern volatile unsigned d50_prof_skip;
+extern volatile uint32_t d50_prof_max[2];
 
 /* the 32 kHz frames to n output frames at 44.1 kHz from at, MASTER (Q12) applied: from RAM (PLAT_RAM_CODE), out of the way of the XIP
  * cache that the waves keep busy */
@@ -190,6 +191,7 @@ static volatile uint32_t ext_bpm10;              /* the tempo it gives, BPM x 10
 /* XCHORD (REC: xc_d50.c): on, the keys and buttons are FM1-xchord's; its MIDI real-time bytes and its sequencer's ms go
  * to it from here, the audio interrupt */
 static volatile uint8_t xc_on;
+static volatile uint32_t test_keys, test_btn;    /* the keys and buttons SysEx cmd 15 holds down (a test's), with the real ones */
 static void xc_rt(uint32_t st);
 static void xc_isr(void);
 static int xc_input(uint32_t keys, uint32_t btn);   /* 1: the panel was XCHORD's this pass */
@@ -358,7 +360,8 @@ void app_panic(void) { d50_panic(); }
 /* cmd 11 and 12 (the frames of the first build, on M-VAVE's SDK):
  *   F0 7D S F 02 0B 00 F7  ->  F0 7D S F 02 4B v0..v10 F7, each 5 x 7 bits (least significant first): v0..v8 d50_prof_sum (then from zero),
  *                              v9 CPU average | peak << 12 | CPU1's share << 24, v10 voices | limit << 8 | cores << 16,
- *                              v11 the audio blocks missed since the start (plat_xruns: a render past its half)
+ *                              v11 the audio blocks missed since the start (plat_xruns: a render past its half), v12 the longest
+ *                              d50_render and v13 the longest of its MIDI events (note-ons and the rest), in TIMER4 ticks (24 MHz)
  *   F0 7D S F 02 0C bits F7 ->  F0 7D S F 02 4C 00 F7: leave out 1 the reverb, 2 the chorus, 4 the EQ
  *   F0 7D S F 02 0D c F7    ->  F0 7D S F 02 4D v0..v5 m0..m19 u0..u19 F7 (issue #84: the SysEx that came in): v0 the frames that
  *                              reached the app, v1 their DT1s, v2 the DT1s not of the D-50's 264 or 136 bytes; what the USB interrupt saw
@@ -435,21 +438,34 @@ int app_sysex(const uint8_t *p, uint32_t n)
     sxlog_frame(p, n);
     if (d50_sysex(p, n))                         /* the D-50's own: DT1 and RQ1 (d50.h, issue #6); its answers go out in app_frame */
         return 1;
+    if (n == 10u && p[0] == 0x7Du && p[1] == 'S' && p[2] == 'F' && p[3] == 2u && p[4] == 15u) {
+        /* F0 7D S F 02 0F t m0 m1 m2 m3 F7: the keys (t 0) or buttons (t 1) held down as if pressed, m 4 x 7 bits (least significant
+         * first), until the next; for tests that play the panel (XCHORD's REC and keys) from a computer. No reply */
+        const uint32_t m = (uint32_t)p[6] | (uint32_t)p[7] << 7 | (uint32_t)p[8] << 14 | (uint32_t)p[9] << 21;
+        if (p[5] == 0u)
+            test_keys = m;
+        else
+            test_btn = m;
+        return 1;
+    }
     if (n != 6u || p[0] != 0x7Du || p[1] != 'S' || p[2] != 'F' || p[3] != 2u)
         return 0;
     if (p[4] == 11u) {
-        uint8_t r[6 + 12 * 5 + 1] = {0xF0, 0x7D, 'S', 'F', 2, 0x4B}, *d = r + 6;
-        uint32_t v[12], i, k, f = plat_lock();
+        uint8_t r[6 + 14 * 5 + 1] = {0xF0, 0x7D, 'S', 'F', 2, 0x4B}, *d = r + 6;
+        uint32_t v[14], i, k, f = plat_lock();
         for (i = 0; i < 9u; i++) {
             v[i] = d50_prof_sum[i];
             d50_prof_sum[i] = 0;
         }
+        v[12] = d50_prof_max[0];
+        v[13] = d50_prof_max[1];
+        d50_prof_max[0] = d50_prof_max[1] = 0;
         plat_unlock(f);
         v[9] = plat_cpu_pct() | cpu_peak << 12 | d50_split_share() << 24;
         v[10] = d50_voices_sounding() | d50_voice_limit() << 8 | d50_cores() << 16;
         v[11] = plat_xruns();
         cpu_peak = 0;
-        for (i = 0; i < 12u; i++)
+        for (i = 0; i < 14u; i++)
             for (k = 0; k < 5u; k++)
                 *d++ = (uint8_t)((v[i] >> (7u * k)) & 0x7Fu);
         *d = 0xF7;
@@ -1661,7 +1677,8 @@ static void input(void)
     int xc;
     tx_check();                                  /* MIDI out's channel, TxCH (#65) */
     touch_poll();                                /* the sensed keys' presses and velocities (lib/touch.h) */
-    keys = touch_keys();
+    keys = touch_keys() | test_keys;             /* (test_keys, test_btn: SysEx cmd 15, the panel pressed from a computer) */
+    btn |= test_btn;
     xc = xc_input(keys, btn);                    /* REC: XCHORD on or off; on, the keys, buttons and knobs are its own */
     for (k = 0; k < NKEYS && !xc; k++) {         /* key 0 is F3 (MIDI 53) */
         uint32_t bit = 1u << k, n = (uint32_t)(53 + (int32_t)k + 12 * set.octave);

@@ -156,8 +156,10 @@ public:
             }
             // The slot rejoins the pool at key-up, not when its release
             // ends -- that is what lets a fast passage keep taking voices
-            // whose tails are still audible.
-            if (!freed_[i]) {
+            // whose tails are still audible. fm1-d50: not a slot over the
+            // limit (a cap lowered while it sounded, set_voice_limit):
+            // else the cap would leak back slot by slot as keys come up.
+            if (!freed_[i] && i < limit_) {
                 freed_[i] = true;
                 free_q_[(q_head_ + q_count_) % kVoices] = static_cast<uint8_t>(i);
                 ++q_count_;

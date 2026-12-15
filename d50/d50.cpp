@@ -37,6 +37,7 @@ volatile uint32_t d50_prof_t[8];                 // the last time at each mark (
 volatile uint32_t d50_prof_sum[9];               // 0 parts, 1 lists, 2 CPU0's voices, 3 the wait for CPU1, 4 the effects and mix, 5 CPU1's job,
                                                  // 6 the LFO steps (part of 1), 7 all of d50_render, 8 app.c's resampling
 volatile unsigned d50_prof_skip;
+volatile uint32_t d50_prof_max[2];               // the longest d50_render, and the longest of its MIDI events, since the last read (ticks)
 }
 #ifdef PLAT_HOST                                  // (the host simulator has no TIMER4: a word that stays 0)
 static volatile uint32_t d50_t4_host;
@@ -134,6 +135,19 @@ unsigned guard_hold, guard_calm;
 int guard_cap = 16;
 // The player's polyphony cap (issue #8, d50_voices: the FM-1 Setup page): each tone's voices at most, 1..16; the guard's cap never above it
 volatile int voice_max = 16;                     // (written by the task, at once: an engine started after it begins with it)
+// The voice budget (XCHORD's chord changes clicked): d50_render's time is kept for each number of voices sounding (vb_t, from the
+// block's start to its end less its MIDI events, smoothed); from the two counts furthest apart that have one, the time a voice takes
+// (vb_per); and from the time the voices sounding now take, each tone's cap (budget_cap) that keeps them to what fits 80 % of the block.
+// A new chord then takes the released chord's slots, their tails cut as on the D-50, instead of sounding on top of tails still ringing:
+// on a dual patch a six-note chord is 12 voices at 77 % of the block, and each change of it ran up to 16 for some 20 ms, about 7 blocks
+// missed (a click) at every change. Down at once, a voice up after a quarter of a second with room for it; a new program measures
+// again. No clock (the host): no budget.
+int budget_cap = 16;
+uint32_t vb_t[17];                               // (TIMER4 ticks; 0: none measured)
+uint32_t vb_per;                                 // a voice's time (ticks; 0: not known yet). Kept over a program change until measured again
+unsigned vb_room;
+constexpr unsigned kStartsPerBlock = 4;          // note-ons a block at most; the rest wait for the next (3 ms), as the D-50 took them over
+                                                 // MIDI one at a time: a dual patch's note-on starts two voices, ~60 us on the FM-1
 
 enum : unsigned { kEvNote = 1, kEvBend = 2, kEvPanic = 3, kEvCc = 4, kEvPressure = 5, kEvTune = 6, kEvTranspose = 7, kEvMode = 8, kEvSep = 9,
                   kEvRpnReset = 10, kEvSensing = 11, kEvVoices = 12, kQueue = 64 };
@@ -556,6 +570,9 @@ void after_configure()
     ctl.bend_range = -1;
     guard_cap = voice_max;                       // (the CPU guard's cap was the last patch's)
     guard_hold = guard_calm = 0;
+    budget_cap = 16;                             // (and the budget's: the new patch's voices take their own time)
+    for (unsigned i = 0; i < 17U; ++i) vb_t[i] = 0;
+    vb_room = 0;
     patch->cap_voices(voice_max);
     ctl.porta_switch = s.upper.voice.porta_switch;
     ctl.porta_time = s.upper.voice.porta_time;
@@ -1385,8 +1402,39 @@ extern "C" unsigned d50_hall_words(void)
 }
 static volatile bool output_mixed = true;         // d50_output_mixed: the FM-1's Output setting, MIXED until app.c says otherwise
 extern "C" void d50_output_mixed(unsigned on) { output_mixed = on != 0; }
-extern "C" unsigned d50_voice_limit(void) { return static_cast<unsigned>(guard_cap); }
+extern "C" unsigned d50_voice_limit(void) { return static_cast<unsigned>(guard_cap < budget_cap ? guard_cap : budget_cap); }
 extern "C" unsigned d50_split_share(void) { return static_cast<unsigned>(split.share16); }
+
+void apply_cap() { patch->cap_voices(guard_cap < budget_cap ? guard_cap : budget_cap); }
+// The voice budget (above): a block's time with voices sounding, in ticks for frames frames at 32 kHz
+void voice_budget(uint32_t ticks, unsigned frames, unsigned voices)
+{
+    if (!ticks || !frames || voices > 16U) return;
+    vb_t[voices] = vb_t[voices] ? vb_t[voices] - vb_t[voices] / 8U + ticks / 8U : ticks;
+    if (voices == 0U) return;
+    unsigned lo = 0, hi = 0;                     // the fewest and the most voices measured (0: none yet)
+    for (unsigned v = 1; v <= 16U; ++v)
+        if (vb_t[v]) { if (!lo) lo = v; hi = v; }
+    if (hi >= lo + 3U && vb_t[hi] > vb_t[lo]) vb_per = (vb_t[hi] - vb_t[lo]) / (hi - lo);
+    if (!vb_per) return;                         // (none yet: the counts too close together to tell a voice's time)
+    // from what the voices sounding now take: as many more as fit, or as many fewer as it takes
+    const uint32_t now = vb_t[voices], target = frames * 750U * 80U / 100U;   // (TIMER4 24 MHz: 750 a frame)
+    unsigned total;
+    if (now <= target) total = voices + (target - now) / vb_per;
+    else total = (now - target) / vb_per >= voices ? 0U : voices - (now - target + vb_per - 1U) / vb_per;
+    const bool whole = spec_at(spec_done & 1U).key_mode == d5::KeyMode::kWhole;
+    int cap = static_cast<int>(whole ? total : total / 2U);
+    cap = cap < 3 ? 3 : cap > 16 ? 16 : cap;
+    if (cap < budget_cap) {
+        budget_cap = cap;
+        vb_room = 0;
+        apply_cap();
+    } else if (cap > budget_cap) {
+        if (++vb_room >= 86U) { ++budget_cap; vb_room = 0; apply_cap(); }
+    } else {
+        vb_room = 0;
+    }
+}
 
 extern "C" void d50_guard(unsigned percent)
 {
@@ -1398,11 +1446,11 @@ extern "C" void d50_guard(unsigned percent)
         if (percent > 93U && patch->shed_held_voice()) {
             const int tone_max = spec_at(spec_done & 1U).key_mode == d5::KeyMode::kWhole ? 16 : 8;
             if (guard_cap > tone_max) guard_cap = tone_max;
-            if (guard_cap > 4) patch->cap_voices(--guard_cap);
+            if (guard_cap > 4) { --guard_cap; apply_cap(); }
             guard_hold = 8;
         }
     } else if (percent < 60U && guard_cap < voice_max) {
-        if (++guard_calm >= 86U) { patch->cap_voices(++guard_cap); guard_calm = 0; }
+        if (++guard_calm >= 86U) { ++guard_cap; apply_cap(); guard_calm = 0; }
     } else {
         guard_calm = 0;
     }
@@ -1447,6 +1495,7 @@ extern "C" void d50_render(int32_t *out, unsigned n)
 #if FM1_D50_PROF
     const uint32_t render_t0 = D50_T4;
 #endif
+    const uint32_t budget_t0 = plat_ticks24();
     if (spec_done != spec_serial) {               // a new program: configure stops what sounds
         const unsigned serial = spec_serial;
         if (spec_live[serial & 1U]) {             // a SysEx edit of the temporary area: what sounds goes on (Patch::reconfigure)
@@ -1460,8 +1509,14 @@ extern "C" void d50_render(int32_t *out, unsigned n)
             after_configure();
         }
     }
+#if FM1_D50_PROF
+    const uint32_t events_t0 = D50_T4;
+#endif
+    const uint32_t budget_t1 = plat_ticks24();
+    unsigned starts = 0;
     while (queue_tail != queue_head) {
         const uint32_t e = queue[queue_tail];
+        if (e >> 24 == kEvNote && (e & 127U) != 0U && ++starts > kStartsPerBlock) break;   // (the next block's: kStartsPerBlock)
         queue_tail = (queue_tail + 1U) % kQueue;
         switch (e >> 24) {
         case kEvNote: {
@@ -1495,7 +1550,7 @@ extern "C" void d50_render(int32_t *out, unsigned n)
         case kEvVoices:                          // (voices over a lower cap sound on to their release: Tone::set_voice_limit)
             guard_cap = voice_max;
             guard_calm = 0;
-            if (patch) patch->cap_voices(guard_cap);
+            if (patch) apply_cap();
             break;
         case kEvSensing: sensing_lost(); break;
         case kEvRpnReset:                        // (0x5BEC, 0x4F89: the RPN null, Fine Tuning's bytes not received; #66)
@@ -1532,6 +1587,10 @@ extern "C" void d50_render(int32_t *out, unsigned n)
             break;
         }
     }
+#if FM1_D50_PROF
+    if (D50_T4 - events_t0 > d50_prof_max[1]) d50_prof_max[1] = D50_T4 - events_t0;
+#endif
+    const uint32_t budget_events = plat_ticks24() - budget_t1;
     if (mono.parts) mono_bends();                // (a new lower note's bend: mono_bends)
     chase_service();                             // Chase Play's repeats that are due (to the block: 3 ms)
     // A block at a time, a share of the sounding voices on CPU1 (Patch::render_block; FM1B_SPLIT, split_begin)
@@ -1550,7 +1609,9 @@ extern "C" void d50_render(int32_t *out, unsigned n)
     }
     chase_clock += n;
     sounding = static_cast<unsigned>(patch->voices_sounding());
+    voice_budget(plat_ticks24() - budget_t0 - budget_events, n, sounding);
 #if FM1_D50_PROF
     d50_prof_sum[7] += D50_T4 - render_t0;
+    if (D50_T4 - render_t0 > d50_prof_max[0]) d50_prof_max[0] = D50_T4 - render_t0;
 #endif
 }
