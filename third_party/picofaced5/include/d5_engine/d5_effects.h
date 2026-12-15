@@ -748,9 +748,13 @@ private:
 };
 #else
 #ifdef D5_REVERB_ALT
-// fm1-d50: another algorithm in place of the reverb types (not the delays, the gates or the reverse types): the platform's (d50/hall.h).
-// reverb_alt on, Reverb::process gives it the room's input and takes its wet pair; the patch's send, balance and level apply as before.
-// Reverb::configure calls reverb_alt_reset, which empties its lines (the same memory as this reverb's).
+// fm1-d50: another algorithm as a 33rd reverb type (kReverbAltType, panel type 33 after the D-50's 32): the platform's (d50/hall.h).
+// A patch whose reverb type is kReverbAltType plays it while reverb_alt is on (the platform has its lines): Reverb::process gives it the
+// room's input and takes its wet pair; the patch's send, balance and level apply as for any type. With reverb_alt off the type plays as
+// kReverbAltRow (Large Hall). Reverb::configure calls reverb_alt_reset, which empties its lines (the same memory as this reverb's).
+// A real D-50 has no such type: the platform maps it to kReverbAltRow in what it sends out (d50/d50.cpp).
+constexpr int kReverbAltType = 32;
+constexpr int kReverbAltRow = 2;
 extern bool reverb_alt;
 void reverb_alt_reset();
 void reverb_alt_process(float x, float& l, float& r);
@@ -761,7 +765,12 @@ public:
     void configure(const ReverbSpec& spec, float sr, float pre_ms = -1.0f, float damp = -1.0f) {
         spec_ = spec;
         sr_ = sr;
-        const ReverbType& t = kReverbTypes[clamp_index(spec.type, 32)];
+#ifdef D5_REVERB_ALT
+        const int row = spec.type == kReverbAltType ? kReverbAltRow : clamp_index(spec.type, 32);
+#else
+        const int row = clamp_index(spec.type, 32);
+#endif
+        const ReverbType& t = kReverbTypes[row];
         wet_ = t.wet;
         echo_ = t.echo;
         pol_r_ = t.pol_r;
@@ -788,7 +797,7 @@ public:
         rv_ex_ = rv_eh_ = rv_f_ = rv_h_ = rv_hm_ = rv_gt_ = 0.0f;
         rv_gs_ = 1.0f / (0.004f * sr);
 #ifdef D5_REVERB_ALT
-        alt_ok_ = t.mode < 3 && gate_ == 0 && reverse_ == 0;
+        alt_ok_ = spec.type == kReverbAltType;
 #endif
         if (mode_ < 3) {
             const BossMode& m = boss_mode(mode_);
@@ -798,7 +807,7 @@ public:
             // cave's damping, and it rang at 140 Hz forever.)
             // fm1-d50 (#9): those two factors are the table's `damp` now (the same values).
             damp_ = damp >= 0.0f ? damp : t.damp;
-            const float lpf = (spec.type == 16 ? 0x80 : m.lpf_amp) / 256.0f;
+            const float lpf = (row == 16 ? 0x80 : m.lpf_amp) / 256.0f;
             const float scale = sr / 32000.0f;  // geometry is 32 kHz native
             const float sz = t.size > 0.0f && t.size < 1.0f ? t.size : 1.0f;
             for (int a = 0; a < 3; ++a) {
@@ -820,7 +829,7 @@ public:
             float pre = pre_ms >= 0.0f ? pre_ms : t.pre_ms;
 #ifdef D5_REVERB_TABLE_EXPERIMENT
             if (pre_ms < 0.0f && pre == 0.0f) {
-                pre = kExpPreMs[clamp_index(spec.type, 32)];
+                pre = kExpPreMs[row];
 #ifdef D5_REVERB_TABLE_TOTAL_ONSET
                 // the table's figure as the whole time to the first wet sample: the entrance delay (22 ms room, 30 ms hall, 3.7 ms plate)
                 // is already in the model, so only what is more than that is added
@@ -1306,7 +1315,7 @@ private:
     static constexpr int kIdleSamples = 16000;   // fm1-d50: see process
     int idle_ = 0;
 #ifdef D5_REVERB_ALT
-    bool alt_ok_ = false;                 // fm1-d50: a reverb type, which reverb_alt replaces
+    bool alt_ok_ = false;                 // fm1-d50: the type is kReverbAltType, which reverb_alt plays
 #endif
 };
 #endif  // D5_NO_REVERB

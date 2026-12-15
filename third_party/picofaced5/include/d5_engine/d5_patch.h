@@ -884,7 +884,12 @@ public:
     // Rebuilding empties the delay lines -- a tail in flight is lost, which
     // is what a type change on the original does too.
     void set_reverb_type(int t) {
-        spec_.reverb.type = t < 0 ? 0 : (t > 31 ? 31 : t);
+#ifdef D5_REVERB_ALT
+        const int top = kReverbAltType;          // fm1-d50: the 33rd type (d5_effects.h)
+#else
+        const int top = 31;
+#endif
+        spec_.reverb.type = t < 0 ? 0 : (t > top ? top : t);
         reverb_.configure(spec_.reverb, sr_);
     }
     int reverb_type() const { return spec_.reverb.type; }

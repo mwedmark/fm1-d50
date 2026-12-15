@@ -69,7 +69,8 @@ static inline __attribute__((always_inline)) void d50_mark(int k)
 #define D5_MAX_BLOCK 96
 #define D5_FX_LAG 96
 #endif
-// HALL (d50/hall.h): the FX page's Reverb HALL in place of the reverb types, in the reverb's own pool (16-bit words, the caller's)
+// HALL (d50/hall.h): Dragonfly Hall as reverb type 33 (byte 30 = 32, d5_effects.h kReverbAltType), after the D-50's 32, in the reverb's
+// own pool (16-bit words, the caller's)
 #if defined(D5_REVERB_INT16) && defined(D5_REVERB_EXTERNAL_POOL) && !defined(D50_NO_HALL)
 #define D5_REVERB_ALT 1
 #endif
@@ -227,8 +228,9 @@ void attach_reverb()
 }
 
 #ifdef D5_REVERB_ALT
-// The HALL settings (d50.h d50_hall): app.c's bytes, taken by the audio interrupt (d50_render) when the serial moves. On or off, or a new
-// Size, reconfigures the patch's reverb: that empties the lines, the D-50's or the hall's, which share the memory.
+// The HALL settings (d50.h d50_hall): app.c's bytes, taken by the audio interrupt (d50_render) when the serial moves. Byte 0 (the old
+// global switch) is ignored: a patch plays the hall when its reverb type is 33. A new Size, while the patch's type is the hall's,
+// reconfigures the patch's reverb: that empties the lines, the D-50's or the hall's, which share the memory.
 volatile uint8_t hall_req[8];
 volatile uint32_t hall_serial;
 uint32_t hall_done;
@@ -242,10 +244,10 @@ void hall_apply()
     p.early = hall_req[5];
     p.diffuse = hall_req[6];
     p.mod = hall_req[7];
-    const bool was = d5::reverb_alt, on = hall_req[0] != 0U && reverb_attached;
+    const bool was = d5::reverb_alt, on = reverb_attached;   // (the hall has its lines)
     const bool moved = d5hall::hall.set(p);
     d5::reverb_alt = on;
-    if (was != on || (on && moved)) patch->set_reverb_type(patch->reverb_type());
+    if (patch->reverb_type() == d5::kReverbAltType && (was != on || (on && moved))) patch->set_reverb_type(patch->reverb_type());
 }
 #endif
 
@@ -953,6 +955,18 @@ uint8_t value_at(uint32_t a)
     const uint32_t i = a - kReverbAt;
     return static_cast<uint8_t>((i & 1U) ? reverb_data[i / 2U] >> 4 : reverb_data[i / 2U] & 15U);
 }
+// the byte at an address as it goes out (an RQ1's or RQD's answer, Bulk Dump.O): a patch's reverb type 33 (Dragonfly Hall, the FM-1's
+// own: d5_effects.h kReverbAltType) is a value a real D-50 does not take, so it goes as type 3, Large Hall, the nearest D-50 hall. The
+// FM-1's own memory keeps 33; only the dump says 3.
+uint8_t value_out(uint32_t a)
+{
+    const uint8_t v = value_at(a);
+#ifdef D5_REVERB_ALT
+    const uint32_t at = a < D50_PATCH_BYTES ? a : a >= kInternal && !in_reverb(a) ? (a - kInternal) % D50_PATCH_BYTES : 0U;
+    if (at == 6U * 64U + 30U && v == static_cast<uint8_t>(d5::kReverbAltType)) return static_cast<uint8_t>(d5::kReverbAltRow);
+#endif
+    return v;
+}
 // the end of the area an address is in (the temporary area, or the internal memory: the bank, with the reverb data after a whole one)
 uint32_t end_of(uint32_t a)
 {
@@ -978,10 +992,14 @@ constexpr uint8_t kCommonMax[64] = {
 constexpr uint8_t kPatchMax[64] = {
     63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 8, 60, 2, 2, 48, 48, 100, 100, 12, 24, 100, 3, 31, 100,
     100, 100, 2, 100, 100, 16, 16};
+static_assert(kPatchMax[30] == 31, "the patch block's reverb type");
 // the maximum of a byte of the temporary area (its 7 blocks: the upper's partial 1, partial 2, common, the lower's, the patch block)
 uint8_t temp_max(uint32_t a)
 {
     const uint32_t block = a / 64U, i = a % 64U;
+#ifdef D5_REVERB_ALT
+    if (block == 6U && i == 30U) return static_cast<uint8_t>(d5::kReverbAltType);   // the FM-1's 33rd reverb type, Dragonfly Hall
+#endif
     return block == 6U ? kPatchMax[i] : block % 3U == 2U ? kCommonMax[i] : kPartialMax[i];
 }
 // a DT1's or DAT's data bytes into the areas (nothing where nothing is; in the temporary area, nothing above the byte's maximum)
@@ -1211,7 +1229,7 @@ extern "C" unsigned d50_sysex_reply(uint8_t *frame)
     frame[5] = static_cast<uint8_t>(reply.at >> 14 & 127U);
     frame[6] = static_cast<uint8_t>(reply.at >> 7 & 127U);
     frame[7] = static_cast<uint8_t>(reply.at & 127U);
-    for (unsigned i = 0; i < len; ++i) frame[8 + i] = value_at(reply.at + i);
+    for (unsigned i = 0; i < len; ++i) frame[8 + i] = value_out(reply.at + i);
     frame[8 + len] = roland_sum(frame + 5, 3U + len);
     frame[9 + len] = 0xF7;
     if (reply.cmd == kDat) {                      // the next only after the ACK (kAck moves on, kErr sends this one again)

@@ -70,7 +70,8 @@ typedef struct {
     uint8_t store[XC_STORE_SIZE];
 } xrec_t;
 /* Then HALL's settings (ours: the FX pages HALL and HALL 2, d50.h d50_hall), after XCHORD's place. An object without them (an older
- * firmware's) loads with the D-50's reverb; an older firmware reads up to its own size and leaves them */
+ * firmware's) loads with the defaults; an older firmware reads up to its own size and leaves them. HALL_ON was the global switch to the
+ * hall, which is reverb type 33 of a patch now: the byte stays in the object (the format unchanged) and is ignored */
 #define HREC_MAGIC 0x314C4148u           /* "HAL1" */
 enum { HALL_ON, HALL_SIZE, HALL_DECAY, HALL_PRE, HALL_TONE, HALL_EARLY, HALL_DIFFUSE, HALL_MOD, HALL_N };   /* d50_hall's bytes */
 typedef struct {
@@ -78,7 +79,7 @@ typedef struct {
     uint8_t v[HALL_N];
 } hrec_t;
 static const uint8_t hall_lo[HALL_N] = {0, 10, 2, 0, 0, 0, 0, 0}, hall_hi[HALL_N] = {1, 50, 100, 100, 100, 100, 100, 100};
-static const uint8_t hall_default[HALL_N] = {0, 30, 17, 8, 50, 50, 90, 15};   /* off; Dragonfly Hall's Medium Clear Hall, about */
+static const uint8_t hall_default[HALL_N] = {0, 30, 17, 8, 50, 50, 90, 15};   /* (unused); Dragonfly Hall's Medium Clear Hall, about */
 typedef struct {
     settings_t set;
     xrec_t x;
@@ -935,7 +936,7 @@ enum { W_NONE, W_PART, W_TONE, W_PATCH, W_SET, W_PART4, W_TONE2, W_MUTE };   /* 
                                                                         * target: the preset browser's; W_MUTE: a partial's bit of its tone's Partial Mute) */          /* where a knob's value is: none, the partials, the tone commons, the patch block,
                                                            * app.c's own (SET_*) */
 enum { S_NUM, S_NUM1, S_CHASE, S_ONOFF, S_CONTROL, S_STORE, S_LF, S_HF, S_HQ, S_GAIN, S_CURVE, S_KEYMODE, S_NOTE, S_OUTPUT, S_TUNE,
-       S_SIGNED, S_XFER, S_XSTATE, S_RTYPE, S_CTYPE, S_SRC, S_DIV, S_CTIME, S_ALGO, S_METRE, S_SEC, S_MS };    /* how a value is shown (S_RTYPE, S_CTYPE: the reverb's and the chorus's
+       S_SIGNED, S_XFER, S_XSTATE, S_RTYPE, S_CTYPE, S_SRC, S_DIV, S_CTIME, S_METRE, S_SEC, S_MS };    /* how a value is shown (S_RTYPE, S_CTYPE: the reverb's and the chorus's
                                                            * type, its name when it fits, and in a popup while the knob turns) */
 enum { SET_OUTPUT, SET_VOICES, SET_VCURVE, SET_STORE, SET_CHANNEL, SET_OMNI, SET_CONTROL, SET_LOCAL, SET_TUNE, SET_TRANSPOSE, SET_XFER,
        SET_XSTATE, SET_CHASE, SET_SEP, SET_SEP_UPPER, SET_SEP_LOWER, SET_CLK_SRC, SET_BPM, SET_CHASE_SYNC, SET_DELAY_SYNC, SET_PRESSURE,
@@ -980,7 +981,7 @@ static const gpage_t pages[P_PAGES] = {
      {{"RATE", W_TONE, 26, 1, 0, 100, S_NUM}, {"DELAY", W_TONE, 27, 1, 0, 100, S_NUM}, {"PITCH DEPTH", W_TONE, 22, 1, 0, 100, S_NUM},
       {"FILTER DEPTH", W_PART, 33, 1, 0, 100, S_NUM}}},
     {"REVERB", G_FX, CHIP_PATCH,                           /* the Output Mode Edit page's (0x6F9C): the level is the patch's volume */
-     {{"TYPE", W_PATCH, 30, 1, 0, 31, S_RTYPE}, {"LEVEL", W_PATCH, 32, 1, 0, 100, S_NUM}, {"BALANCE", W_PATCH, 31, 1, 0, 100, S_NUM},
+     {{"TYPE", W_PATCH, 30, 1, 0, 32, S_RTYPE},   /* 0..31 the D-50's, 32 ours: Dragonfly Hall (REVERB_HALL) */ {"LEVEL", W_PATCH, 32, 1, 0, 100, S_NUM}, {"BALANCE", W_PATCH, 31, 1, 0, 100, S_NUM},
       {"OUT MODE", W_PATCH, 29, 1, 0, 3, S_NUM1}}},
     {"CHORUS", G_FX, CHIP_TARGET,
      {{"TYPE", W_TONE, 42, 1, 0, 7, S_CTYPE}, {"RATE", W_TONE, 43, 1, 0, 100, S_NUM}, {"DEPTH", W_TONE, 44, 1, 0, 100, S_NUM},
@@ -989,12 +990,12 @@ static const gpage_t pages[P_PAGES] = {
      {{"LOW FREQ", W_TONE, 37, 1, 0, 15, S_LF}, {"LOW GAIN", W_TONE, 38, 1, 0, 24, S_GAIN}, {"HIGH FREQ", W_TONE, 39, 1, 0, 21, S_HF},
       {"HIGH GAIN", W_TONE, 41, 1, 0, 24, S_GAIN}}},
     {"EQ Q", G_FX, CHIP_TARGET, {{"HIGH Q", W_TONE, 40, 1, 0, 8, S_HQ}, K_NONE, K_NONE, K_NONE}},
-    {"HALL", G_FX, CHIP_GLOBAL,                            /* ours (d50/hall.h): HALL in place of the patches' reverb types, kept with SAVE */
-     {{"REVERB", W_SET, SET_HALL + HALL_ON, 1, 0, 1, S_ALGO}, {"SIZE", W_SET, SET_HALL + HALL_SIZE, 1, 10, 50, S_METRE},
-      {"DECAY", W_SET, SET_HALL + HALL_DECAY, 1, 2, 100, S_SEC}, {"PRE-DELAY", W_SET, SET_HALL + HALL_PRE, 1, 0, 100, S_MS}}},
+    {"HALL", G_FX, CHIP_GLOBAL,                            /* ours (d50/hall.h): reverb type 33's settings, global, kept with SAVE */
+     {{"SIZE", W_SET, SET_HALL + HALL_SIZE, 1, 10, 50, S_METRE}, {"DECAY", W_SET, SET_HALL + HALL_DECAY, 1, 2, 100, S_SEC},
+      {"PRE-DELAY", W_SET, SET_HALL + HALL_PRE, 1, 0, 100, S_MS}, {"TONE", W_SET, SET_HALL + HALL_TONE, 1, 0, 100, S_NUM}}},
     {"HALL 2", G_FX, CHIP_GLOBAL,
-     {{"TONE", W_SET, SET_HALL + HALL_TONE, 1, 0, 100, S_NUM}, {"EARLY", W_SET, SET_HALL + HALL_EARLY, 1, 0, 100, S_NUM},
-      {"DIFFUSE", W_SET, SET_HALL + HALL_DIFFUSE, 1, 0, 100, S_NUM}, {"MOD", W_SET, SET_HALL + HALL_MOD, 1, 0, 100, S_NUM}}},
+     {{"EARLY", W_SET, SET_HALL + HALL_EARLY, 1, 0, 100, S_NUM}, {"DIFFUSE", W_SET, SET_HALL + HALL_DIFFUSE, 1, 0, 100, S_NUM},
+      {"MOD", W_SET, SET_HALL + HALL_MOD, 1, 0, 100, S_NUM}, K_NONE}},
     {"CHASE", G_SEQ, CHIP_PATCH,
      {{"MODE", W_PATCH, 34, 1, 0, 2, S_CHASE}, {"LEVEL", W_PATCH, 35, 1, 0, 100, S_NUM}, {"TIME", W_PATCH, 36, 1, 0, 100, S_CTIME},
       {"CHASE", W_SET, SET_CHASE, 1, 0, 1, S_ONOFF}}},
@@ -1860,6 +1861,7 @@ void app_input_only(void) { input(); }
 #define UI_VALUE RGB(0xC8, 0xF7, 0xA8)
 #define UI_BLUE RGB(0x4F, 0x9B, 0xE8)
 #define UI_TRACK RGB(0x1D, 0x2A, 0x3A)
+#define UI_RED RGB(0xF0, 0x40, 0x38)                  /* reverb type 33, Dragonfly Hall: ours, not a D-50 type (type_colour) */
 /* The screen's bands: the header (0..31, as before), the middle (the patch, or the D-50's LCD) and the status lines below */
 #define VIEW_MID_Y 34u
 #define VIEW_MID_H 144u
@@ -1992,17 +1994,24 @@ static void patch_number(char *t, uint32_t p)
 }
 /* ------------------------------------------------------------------- the pages' screen --- */
 /* The reverb's types by the D-50 Owner's Manual's names: 1..16 the D-50's own, 17..32 the factory reverb data's, which the engine plays
- * for them whatever the bank (d5_effects.h kReverbTypes); the chorus's eight (d5_effects.h kChorusTypes, Owner's Manual p. 29) */
-static const char *const reverb_names[32] = {
+ * for them whatever the bank (d5_effects.h kReverbTypes), then 33 ours, Dragonfly Hall (d50/hall.h, d5_effects.h kReverbAltType), shown in
+ * UI_RED so it is not taken for a D-50 type (a real D-50 has no such type: a dump sends it as 3, Large Hall, d50.cpp value_out); the
+ * chorus's eight (d5_effects.h kChorusTypes, Owner's Manual p. 29) */
+#define REVERB_HALL 32
+static const char *const reverb_names[REVERB_HALL + 1] = {
     "Small Hall", "Medium Hall", "Large Hall", "Chapel", "Box", "Small Metal Room", "Small Room", "Medium Room", "Medium Large Room",
     "Large Room", "Single Delay", "Cross Delay", "Cross Delay", "Cross Delay", "Short Gate", "Long Gate", "Bright Hall", "Large Cave",
     "Steel Pan", "Delay", "Delay", "Cross Delay", "Cross Delay", "Cross Delay", "Gate Reverb", "Reverse Gate", "Reverse Gate", "Slap Back",
-    "Slap Back", "Slap Back", "Twisted Space", "Space"};
+    "Slap Back", "Slap Back", "Twisted Space", "Space", "Dragonfly Hall"};
 static const char *const chorus_names[8] = {"Chorus 1", "Chorus 2", "Flanger 1", "Flanger 2", "Feedback Chorus", "Tremolo",
                                             "Chorus Tremolo", "Dimension"};
 static const char *type_name(const knob_t *k, int32_t v)
 {
-    return v < 0 ? "-" : k->show == S_RTYPE ? reverb_names[v & 31] : chorus_names[v & 7];
+    return v < 0 ? "-" : k->show == S_RTYPE ? reverb_names[v > REVERB_HALL ? REVERB_HALL : v] : chorus_names[v & 7];
+}
+static uint16_t type_colour(const knob_t *k, int32_t v)   /* a type's name and number: UI_RED for the hall, not a D-50 type */
+{
+    return k->show == S_RTYPE && v == REVERB_HALL ? UI_RED : UI_VALUE;
 }
 /* A knob's value as the page shows it (t: 12 characters at least) */
 static void knob_text(const knob_t *k, int32_t v, char *t)
@@ -2035,7 +2044,6 @@ static void knob_text(const knob_t *k, int32_t v, char *t)
     case S_STORE: s = v ? "SAVE" : "AUTO"; break;
     case S_KEYMODE: s = keymode[v]; break;
     case S_OUTPUT: s = v ? "D-50" : "MIXED"; break;
-    case S_ALGO: s = v ? "HALL" : "D-50"; break;
     case S_METRE:
     case S_MS:
         uint_text((uint32_t)v, t);
@@ -2135,20 +2143,20 @@ static int32_t pop_width(uint32_t face, const char *s, uint32_t n)
     b[i] = 0;
     return (int32_t)text_w(face == 1u ? &FONT_L : &FONT_M, b);
 }
-static void pop_line(uint32_t face, int32_t y, const char *s, uint32_t n)   /* centred, y the capitals' top */
+static void pop_line(uint32_t face, int32_t y, const char *s, uint32_t n, uint16_t c)   /* centred, y the capitals' top, colour c */
 {
     const uint8_t *hg = VIEW_NAME.data + VIEW_NAME.off['H' - VIEW_NAME.first];
     const int32_t x = (240 - pop_width(face, s, n)) / 2;
     char b[24];
     uint32_t i;
     if (face == 0u) {
-        view_text_n(x, y - (int32_t)hg[1], &VIEW_NAME, s, n, UI_VALUE);
+        view_text_n(x, y - (int32_t)hg[1], &VIEW_NAME, s, n, c);
         return;
     }
     for (i = 0; i < n && s[i] && i < sizeof b - 1u; i++)
         b[i] = s[i];
     b[i] = 0;
-    cv_text(x, y - (face == 1u ? 6 : 4), face == 1u ? &FONT_L : &FONT_M, b, UI_VALUE);
+    cv_text(x, y - (face == 1u ? 6 : 4), face == 1u ? &FONT_L : &FONT_M, b, c);
 }
 /* The type's name over the page while its knob turns (ui.pop_until): a 240 x 144 box from PG_HEAD_H + 12 */
 static void pop_draw(void)
@@ -2167,7 +2175,7 @@ static void pop_draw(void)
     cv_text((240 - (int32_t)text_w(&FONT_B, t)) / 2, 12, &FONT_B, t, UI_BLUE);
     for (face = 0; face < 3u; face++) {
         if (pop_width(face, name, n) <= 220) {
-            pop_line(face, 64, name, n);
+            pop_line(face, 64, name, n, type_colour(k, v));
             break;
         }
         for (best = 0, i = 1; i < n; i++)        /* two lines: the most even break at a space where both fit */
@@ -2175,8 +2183,8 @@ static void pop_draw(void)
                 (!best || (i > n / 2 ? i - n / 2 : n / 2 - i) < (best > n / 2 ? best - n / 2 : n / 2 - best)))
                 best = i;
         if (best) {
-            pop_line(face, 46, name, best);
-            pop_line(face, 96, name + best + 1, n - best - 1u);
+            pop_line(face, 46, name, best, type_colour(k, v));
+            pop_line(face, 96, name + best + 1, n - best - 1u, type_colour(k, v));
             break;
         }
     }
@@ -2199,7 +2207,7 @@ static void knob_row(const gpage_t *g, uint32_t r, int32_t y, int32_t h)
             t[0] = 0;                            /* (the name, where it fits) */
             text_cat(t, type_name(k, v));
         }
-        big_text(x0, 20, 104, h - 34, t, v < 0 ? UI_LABEL : UI_VALUE);
+        big_text(x0, 20, 104, h - 34, t, v < 0 ? UI_LABEL : type_colour(k, v));
         if (v >= 0 && k->hi > k->lo && k->show != S_XSTATE && !(k->show == S_CTIME && (set.clock & CLOCK_CHASE_MASK))) {
             cv_rect(x0, h - 10, 104, 4, UI_TRACK);
             cv_rect(x0, h - 10, 104 * (v - k->lo) / (k->hi - k->lo), 4, UI_BLUE);

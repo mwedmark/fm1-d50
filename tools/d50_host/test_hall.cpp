@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Checks HALL (d50/hall.h), the hall reverb in place of the D-50's reverb types, through the real glue (d50/d50.cpp, d50_hall).
+// Checks HALL (d50/hall.h), Dragonfly Hall as reverb type 33 (d5_effects.h kReverbAltType), through the real glue (d50/d50.cpp, d50_hall).
 //
 //   test_hall [file.fmd5] [out_dir]
 //
 // Without data: the reverb alone, as Reverb::process runs it. Its RT60 after a burst of noise (Schroeder's backward integral, -5..-35 dB) against the Decay set,
 // the L/R correlation of the tail, the level of a burst against the D-50's Medium Hall, the largest word in the lines, the words the
 // lines take at each Size, and the time a sample takes against the D-50 reverb's (host, the same compiler flags). With data: a pad of the
-// bank played through the glue with HALL off and on (d50_hall), its tail level, and with out_dir WAVs of both and of the impulse.
+// bank played through the glue with its own reverb type and with type 33 (a DT1 of the patch block's byte 30, as the FX page sends it), its
+// tail level, the dump's type 3 for 33 (RQ1), and with out_dir WAVs of both and of the impulse.
 // Exit code 1 on a failure.
 //
 // Build (as tools/d50_host/test_sysex.ps1 builds the glue's tests; emscripten or the host's compiler):
@@ -108,12 +109,12 @@ double energy(const float *l, const float *r, int a, int b)
     return s;
 }
 
-// The wet part of one type (balance 0.5: wet x1, and the dry input is 0), HALL on or off
+// The wet part of one type (balance 0.5: wet x1, and the dry input is 0), or of type 33, HALL
 void render(d5::Reverb &rv, int type, bool hall, bool burst, int n)
 {
-    d5::reverb_alt = hall;
+    d5::reverb_alt = true;                       // (the hall has its lines)
     d5::ReverbSpec s;
-    s.type = type;
+    s.type = hall ? d5::kReverbAltType : type;
     s.balance = 0.5f;
     rv.configure(s, static_cast<float>(kSr));
     rng = 12345;
@@ -132,6 +133,15 @@ d5hall::Params params(int size, int decay)
     return p;
 }
 }  // namespace
+
+// A DT1 of the temporary patch block's reverb type (byte 30: 00 03 1E), as the FX page's TYPE knob sends it, then the main loop's poll
+void type_dt1(int type)
+{
+    uint8_t f[9] = {0x41, 0, 0x14, 0x12, 0, 3, 30, static_cast<uint8_t>(type), 0};
+    f[8] = static_cast<uint8_t>((128 - ((f[4] + f[5] + f[6] + f[7]) & 127)) & 127);
+    d50_sysex(f, sizeof f);
+    d50_edit_poll();
+}
 
 int main(int argc, char **argv)
 {
@@ -182,7 +192,7 @@ int main(int argc, char **argv)
     {
         d5::reverb_alt = true;
         d5::ReverbSpec s;
-        s.type = 1;
+        s.type = d5::kReverbAltType;
         s.balance = 0.5f;
         rv.configure(s, static_cast<float>(kSr));
         int peak = 0;
@@ -200,9 +210,9 @@ int main(int argc, char **argv)
         double t[2];
         for (int h = 0; h < 2; ++h) {
             d5hall::hall.set(params(30, 17));
-            d5::reverb_alt = h != 0;
+            d5::reverb_alt = true;
             d5::ReverbSpec s;
-            s.type = 1;
+            s.type = h ? d5::kReverbAltType : 1;
             s.balance = 0.5f;
             rv.configure(s, static_cast<float>(kSr));
             const clock_t c0 = clock();
@@ -215,6 +225,18 @@ int main(int argc, char **argv)
         printf("    time a sample (host, noise generator included): D-50 Medium Hall %.1f ns, HALL %.1f ns (x%.2f)\n", t[0], t[1], t[1] / t[0]);
     }
     d5::reverb_alt = false;
+    {   // without the hall's lines, type 33 plays as Large Hall
+        render(rv, 2, false, true, 3 * kSr);
+        const double el = energy(bl, br, 0, 3 * kSr);
+        d5::ReverbSpec s;
+        s.type = d5::kReverbAltType;
+        s.balance = 0.5f;
+        d5::reverb_alt = false;
+        rv.configure(s, static_cast<float>(kSr));
+        rng = 12345;
+        for (int i = 0; i < 3 * kSr; ++i) rv.process(i < 4000 ? 0.5f * noise() : 0.0f, 0.0f, 0.0f, bl[i], br[i]);
+        check(fabs(energy(bl, br, 0, 3 * kSr) - el) <= 1e-6 * el, "type 33 without the hall's lines: Large Hall");
+    }
 
     if (argc > 1) {
         FILE *fh = fopen(argv[1], "rb");
@@ -228,12 +250,15 @@ int main(int argc, char **argv)
         static int32_t out[2 * 96];
         for (int i = 0; i < 20; ++i) { memset(out, 0, sizeof out); d50_render(out, 96); }
         printf("    patch %u: %s, reverb type %d\n", prog, d50_program_name(prog), patch->reverb_type() + 1);
+        const int own = patch->reverb_type();
         double tail[2];
         for (int h = 0; h < 2; ++h) {
-            const uint8_t v[8] = {static_cast<uint8_t>(h), 30, 17, 8, 50, 50, 90, 15};
+            const uint8_t v[8] = {static_cast<uint8_t>(1 - h), 30, 17, 8, 50, 50, 90, 15};   // (byte 0, the old switch, is ignored)
             d50_hall(v);
+            type_dt1(h ? d5::kReverbAltType : own);
             for (int i = 0; i < 20; ++i) { memset(out, 0, sizeof out); d50_render(out, 96); }
-            check(d5::reverb_alt == (h != 0), h ? "d50_hall 1: the hall in place" : "d50_hall 0: the D-50's reverb");
+            check(d5::reverb_alt && patch->reverb_type() == (h ? d5::kReverbAltType : own),
+                  h ? "a DT1 of type 33: the patch plays the hall" : "the patch's own type, whatever d50_hall's byte 0");
             const int n = 6 * kSr / 96;
             for (int b = 0; b < n; ++b) {
                 if (b == 0) { d50_note(48, 100); d50_note(55, 100); d50_note(64, 100); }
@@ -252,10 +277,18 @@ int main(int argc, char **argv)
         }
         printf("    pad tail energy 1..3 s after release: HALL %+.1f dB against the D-50's reverb\n", 10.0 * log10(tail[1] / (tail[0] + 1e-30)));
         check(tail[1] > 0.0, "the hall sounds through the glue");
-        const uint8_t off[8] = {0, 30, 17, 8, 50, 50, 90, 15};
-        d50_hall(off);
+        check(d50_patch_bytes()[6 * 64 + 30] == d5::kReverbAltType, "the patch keeps 33 (byte 30 = 32)");
+        const uint8_t rq1[11] = {0x41, 0, 0x14, 0x11, 0, 3, 30, 0, 0, 1, static_cast<uint8_t>((128 - ((3 + 30 + 1) & 127)) & 127)};
+        d50_sysex(rq1, sizeof rq1);
+        uint8_t fr[D50_SYSEX_REPLY_MAX];
+        unsigned n = 0;
+        for (int i = 0; i < 4 && (n = d50_sysex_reply(fr)) != 0U && !(n > 9 && fr[4] == 0x12); ++i) {}
+        check(n == 11U && fr[4] == 0x12 && fr[8] == d5::kReverbAltRow, "an RQ1 of it answers type 3, Large Hall (a D-50's value)");
+        type_dt1(33);
+        check(d50_patch_bytes()[6 * 64 + 30] == d5::kReverbAltType, "a DT1 above 33 is skipped");
+        type_dt1(own);
         for (int i = 0; i < 4; ++i) { memset(out, 0, sizeof out); d50_render(out, 96); }
-        check(!d5::reverb_alt, "off again");
+        check(patch->reverb_type() == own, "the patch's own type again");
     }
     printf(fails ? "FAIL (%d)\n" : "PASS\n", fails);
     return fails ? 1 : 0;
