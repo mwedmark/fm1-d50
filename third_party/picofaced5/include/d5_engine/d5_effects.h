@@ -1070,7 +1070,9 @@ public:
             cl_line_.next();
             // two taps a side inside the loop, none shared and none at a lag the other side reads
             wl = kClusterGain * (cl_line_.at(1 + cl_n_ * 29 / 100) - cl_line_.at(1 + cl_n_ * 83 / 100)) + echo_ * tap_line_.at(er_l_);
-            wr = kClusterGain * (cl_line_.at(1 + cl_n_ * 47 / 100) - cl_line_.at(1 + cl_n_ * 11 / 100)) + echo_ * tap_line_.at(er_r_);
+            // fm1-d50: the right pair the other way round (11 % minus 47 %): the VST's slap backs read L/R correlation +0.43 / -0.01 /
+            // +0.31 on the suite's burst, this side's old order -0.43 / -0.52 / -0.46
+            wr = kClusterGain * (cl_line_.at(1 + cl_n_ * 11 / 100) - cl_line_.at(1 + cl_n_ * 47 / 100)) + echo_ * tap_line_.at(er_r_);
         } else if (cross_) {
             // fm1-d50 (#9): the ping-pong. The left line takes the send and the right line's echo, the right line the left's: the echoes
             // come left (T), right (2T), left (3T) .., each one fb under the last; the right side also passes the send direct, as before.
