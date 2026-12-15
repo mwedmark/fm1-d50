@@ -275,8 +275,15 @@ inline void build_tva_env(const EnvBytes& b, int key, int vel127,
         // five rate steps, where key >> 0 gave the decays' 24 steps either way (0.53 s at note 36, 17 ms at 84). Keyfollow 0..3 and
         // the velocity term (keyfollow 2, 4) agree as they were; the decays at 4 follow the key.
         const int kfa = b.time_kf >= 4 ? 5 : kf;
-        const int idx = env_clamp_idx(b.t[0] + env_law(b.l[0]) / 2 - voff - kfa);
-        out.t[0] = env_ramp_seconds(160 + b.l[0], idx) * 0.53f;
+#ifndef D5_ATK_LAW
+#define D5_ATK_LAW 0.62f   // fm1-d50: 0.62 of the law, not half (see below)
+#endif
+        // fm1-d50: 0.62 of the law, in fractional rate steps. Roland's D-50 VST, T1 76 to L1 25 / 36 / 60 / 100 (held there): the
+        // -3 dB point at 2.34 / 2.03 / 1.69 / 1.50 s; this engine with half the law 1.78 s at L1 36 and 1.57 at 60, now 2.30 /
+        // 2.00 / 1.69 / 1.48.
+        const float fidx = static_cast<float>(b.t[0] - voff - kfa) + D5_ATK_LAW * static_cast<float>(env_law(b.l[0]));
+        const float cidx = fidx < 1.0f ? 1.0f : (fidx > 127.0f ? 127.0f : fidx);
+        out.t[0] = static_cast<float>(160 + b.l[0]) * fast_exp2(cidx * 0.125f) * (1.0f / kRampClock) * 0.53f;
     }
     out.r[0] = 0.0f;
     for (int k = 1; k < 4; ++k) {
