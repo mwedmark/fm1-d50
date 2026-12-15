@@ -8,3 +8,11 @@ __pycache__/
 node_modules/
 fm1base/build/
 fm1base/web/words/
+# the bank picker's generated pages and its copies of the install page and the firmware
+tools/bank_picker/web/
+tools/bank_picker/install/
+tools/bank_picker/firmware/
+tools/bank_picker/base_install.html
+.DS_Store
+*.rslsc
+*.rsls

@@ -315,6 +315,7 @@ layout and the measurements are in [FM1-BASE.md](FM1-BASE.md).
 - [D50.md](D50.md): the D-50 as the target, and the plan
 - [RESEARCH.md](RESEARCH.md): what was found out about the D-50, with sources
 - [FM1-BASE.md](FM1-BASE.md): fm1-base, the build, and the load of every patch
+- [docs/vst-matching/](docs/vst-matching/README.md): how the engine was measured against Roland's D-50 plugin, and the scoreboard
 - [Issues](https://github.com/mwedmark/fm1-d50/issues): what is being worked on
 
 ## What is where
@@ -325,7 +326,9 @@ layout and the measurements are in [FM1-BASE.md](FM1-BASE.md).
 - `third_party/picofaced5/`: the engine.
 - `fm1base/xchord/`: FM1-xchord's core and app (GPL-3.0-only; `FROM.txt` says from which commit, and what differs), and
   `fm1base/xc_d50.c`, the XCHORD mode around them.
-- `tools/`: `d50_pack.js` (the data), `d50_host/` (the engine on a PC: renders and tests), `ci/` (the GitHub build).
+- `tools/`: `d50_pack.js` (the data), `d50_host/` (the engine on a PC: renders and tests), `ci/` (the GitHub build),
+  `vst_rig/` (the A/B rig and test suite against the D-50 plugin), `bank_picker/` (an install page that builds the data
+  from your own banks), `to_koa.py` (banks to the plugin's bank files).
 - `rescue_tools/`: stock firmware back onto an FM-1 that does not start (`fm1_rescue.py`, with M-VAVE's V15, `FM-1_015.fwsc`).
 
 The repository began as a copy of [fm1-sf2](https://github.com/mwedmark/fm1-sf2), the FM-1's SoundFont player, and the D-50 first ran on
