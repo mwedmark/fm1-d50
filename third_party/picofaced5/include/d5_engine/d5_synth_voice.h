@@ -97,6 +97,10 @@ struct SynthSpec {
     Env5Spec tva_env{};
 };
 
+// fm1-d50: the synth pitch's second error, cents, notes 24..96 (SynthPartial::note_on, D5_SYNTH_PITCH_FIX)
+inline constexpr float kSynthPitchFix[73] = {
+    -0.78f, -1.42f, 1.24f, -2.98f, -3.43f, -1.95f, -0.34f, 0.00f, 0.94f, -1.92f, -0.64f, 0.21f, -0.76f, -1.42f, 1.22f, -0.94f, -1.48f, -0.12f, -0.33f, 0.00f, 0.93f, -0.47f, -0.65f, 0.21f, -0.76f, -0.27f, 1.23f, -0.95f, -0.53f, 0.79f, -0.33f, 0.00f, 0.93f, -0.47f, 0.00f, 0.85f, -0.15f, -0.27f, -0.39f, -0.44f, 0.00f, -0.12f, -0.33f, 0.00f, -0.21f, -0.11f, 0.00f, -0.11f, -0.15f, 0.00f, -0.12f, -0.19f, 0.00f, -0.12f, -0.11f, 0.00f, 0.00f, -0.11f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, -0.06f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f};
+
 class SynthPartial {
 public:
     void note_on(const SynthSpec& spec, float note, float velocity,
@@ -113,6 +117,9 @@ public:
 #ifndef D5_SYNTH_PITCH_QUANT
 #define D5_SYNTH_PITCH_QUANT 1
 #endif
+#ifndef D5_SYNTH_PITCH_FIX
+#define D5_SYNTH_PITCH_FIX 1
+#endif
 #if D5_SYNTH_PITCH_QUANT
         // fm1-d50: the chip's pitch is a whole 1/1024 octave, truncated, and 0.24 cents under the exact. Roland's D-50 VST, a square
         // at every note 24..96: from note 60 up its error against the exact pitch repeats every three semitones (+0.24 / +0.61 /
@@ -122,6 +129,18 @@ public:
             const float oct = note * (1.0f / 12.0f) + (detune > 0.0f && detune != 1.0f ? fast_log2(detune) : 0.0f);
             const float pu = static_cast<float>(static_cast<int>(oct * 1024.0f + 1e-3f));
             freq_ = 440.0f * std::pow(2.0f, pu * (1.0f / 1024.0f) - 69.0f / 12.0f) * 0.99986137f;
+#if D5_SYNTH_PITCH_FIX
+            // fm1-d50: the second error, from the table: Roland's D-50 VST, saw at notes 24..96 (and the same pitch reached
+            // through coarse 24..48), its error against this engine in cents per final note. It depends on the note only, not on
+            // how coarse and key reach it; it is 0 from note 84 up, up to 3.4 cents at note 28, and runs in steps that hold over
+            // octaves (C: -0.76 at notes 24..48, -0.15 at 60..72). Octave-stacked partials beat in the VST because of it.
+            // Only on whole notes (no fine or master tune): measured there; a Lower tuned +8 cents read 0.15 cents further off.
+            if (detune == 1.0f) {
+                int k = static_cast<int>(note + 0.5f);
+                while (k < 24) k += 12;
+                if (k <= 96) freq_ *= fast_exp2(kSynthPitchFix[k - 24] * (1.0f / 1200.0f));
+            }
+#endif
         }
 #endif
         // No per-waveform pitch offset here: the D-50 firmware is
