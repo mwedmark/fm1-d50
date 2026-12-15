@@ -365,8 +365,10 @@ public:
             // the same frequencies whatever the note (-1 dB at 6 kHz, -3 at 8, -6 at 11, -10 at 13.5 against an ideal edge, notes
             // 24..60), which a half-cosine edge of 2.5 samples at 32 kHz gives; the edge measured in periods alone (cap 240..264)
             // left the top octave 4..25 dB too bright and aliasing at high notes. Block rate, no per-sample cost.
+            // 2.57 since the suite (s35; scan 2.4 .. 2.8: suite errsum 825.3 at 2.5, 807.7 at 2.57 with 8 more cases passing,
+            // within tolerance, 2.65 and up much worse): the top harmonics of the open saw and square sit on the VST's within 1-2 dB.
 #ifndef D5_EDGE_MIN_SAMPLES
-#define D5_EDGE_MIN_SAMPLES 2.5f
+#define D5_EDGE_MIN_SAMPLES 2.57f
 #endif
             {
                 float emin = D5_EDGE_MIN_SAMPLES * inc_ * mod.pitch;
