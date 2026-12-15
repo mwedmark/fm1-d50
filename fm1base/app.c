@@ -1155,6 +1155,33 @@ static void macro_turn(uint32_t slot, const knob_t *k, int32_t step)
         macro[slot].now[i] = p[a];
     }
 }
+/* Knob acceleration: a fast turn moves more than one step a detent. The time a detent took (since the knob's last turn, over the
+ * detents that came in it) sets the factor: 40 ms or more 1 (slow turns stay one step a detent), 25..40 ms 2, 12..25 ms 4, under 12 ms 8.
+ * A pause (250 ms) or a turn the other way starts again at 1. The factor is capped by the knob's range (range / 12: 0..7 and 0..15
+ * stay at 1, 0..30 at 2, 0..100 at 8), so short lists and switches never jump. */
+static int32_t knob_accel(uint32_t slot, const knob_t *k, int32_t e)
+{
+    static uint32_t last_ms[4];
+    static int8_t last_dir[4];
+    const uint32_t now = plat_ms();
+    const int32_t n = e < 0 ? -e : e, dir = e < 0 ? -1 : 1;
+    int32_t f = 1, cap = ((int32_t)k->hi - (int32_t)k->lo) / 12;
+    uint32_t dt;
+    if (slot >= 4u || e == 0)
+        return e;
+    dt = now - last_ms[slot];
+    if (last_dir[slot] == dir && dt < 250u) {
+        const uint32_t per = dt / (uint32_t)n;   /* ms a detent */
+        f = per < 12u ? 8 : per < 25u ? 4 : per < 40u ? 2 : 1;
+    }
+    last_ms[slot] = now;
+    last_dir[slot] = (int8_t)dir;
+    if (cap > 8)
+        cap = 8;
+    if (f > cap)
+        f = cap < 1 ? 1 : cap;
+    return e * f;
+}
 static void knob_edit(uint32_t slot, const knob_t *k, int32_t step)
 {
     uint32_t i;
@@ -1814,7 +1841,7 @@ static void input(void)
         static const uint8_t knob[4] = {EN_K1, EN_K2, EN_K3, EN_K4};
         for (k = 0; k < 4u && !xc; k++)
             if ((e = plat_enc(knob[k])) != 0)
-                knob_edit(k, &pages[ui.page].k[k], e);
+                knob_edit(k, &pages[ui.page].k[k], knob_accel(k, &pages[ui.page].k[k], e));
     }
     if (!xc && ((e = plat_enc(EN_SELECT)) != 0 || (e = plat_enc(EN_PRESET)) != 0)) {
         if (local_on()) {
