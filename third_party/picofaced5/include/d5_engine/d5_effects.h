@@ -263,9 +263,10 @@ inline constexpr ChorusType kChorusTypes[8] = {
     //    tremolo above 20, 5 dB p2p at depth 0, 11 at 50, 20 at 75
     {4, {{15.5f, 1.35f, -0.87f, 0, 0}, {0.5f, 0.0f, -0.28f, 0, 0}, {15.5f, 1.35f, -0.82f, 1, 1}, {0.5f, 0.0f, -0.28f, 1, 0}},
      36.0f, false, 0.0f, 0.0f, 0.0f, -1, 20.0f, 0.27f, 0.6f, 47.0f, 8.0f},
-    // 8  Dimension: one tap, -0.87 at 3.5 ms, +-0.5 ms sine at depth 50 (pitch 30 cents at 2.8 Hz), right in counter-sweep
+    // 8  Dimension: one tap, -0.87 at 3.5 ms, +-0.5 ms sine at depth 50 (pitch 30 cents at 2.8 Hz), right in counter-sweep;
+    //    the depth law still to 40, then x6 per 100 steps (the VST's L/R correlation 0.45 / 0.55 at depth 50 / 100)
     {2, {{3.5f, 1.0f, -1.0f, 0, 0}, {3.5f, 1.0f, -1.0f, 1, 1}, {}, {}},
-     46.0f, false, 0.0f, 0.0f, 0.0f, -1, -1.0f, 0.0f, 0.0f, 48.0f, 13.0f},
+     46.0f, false, 0.0f, 0.0f, 0.0f, -1, -1.0f, 0.0f, 0.0f, 40.0f, 6.0f},
 };
 
 // fm1-d50: Chorus 1's swing (+- ms) at panel depth 0, 12.5, 25 .. 100, interpolated. The VST: still up to about 12 (no pitch
