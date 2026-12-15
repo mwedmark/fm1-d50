@@ -802,8 +802,11 @@ public:
                 // fm1-d50, Output MIXED (set_output_mixed): both tones on both outputs as mode 1 mixes them, each in its own
                 // stereo (its chorus width kept), with the mode's own reverb send. Modes 3 and 4 send one tone at full and return
                 // on one side; here the return reaches both sides, so their send is halved to keep the tail's level.
-                const float send = om == 1 ? 0.5f * (lo + up) : (om == 2 ? 0.5f * up : 0.5f * lo);
-                reverb_.process(send, 0.5f * (ul * uw + ll * lw), 0.5f * (ur * uw + lr * lw), l, r);
+                // The level follows the mode as the VST's mono sum (L + R) / 2 does: two equal tones, reverb off, mode 1 sums
+                // 0.7 dB over mode 0 and modes 2-4 1.7 dB (this mix was mode 0's level in every mode).
+                const float g = om == 1 ? 0.5f * 1.084f : 0.5f * 1.216f;
+                const float send = om == 1 ? g * (lo + up) : (om == 2 ? g * up : g * lo);
+                reverb_.process(send, g * (ul * uw + ll * lw), g * (ur * uw + lr * lw), l, r);
             } else if (om == 1) {
                 reverb_.process(0.5f * (lo + up), lo, up, l, r);
             } else {
