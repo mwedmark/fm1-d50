@@ -462,7 +462,14 @@ private:
             // note, a faint ghost tone. Rises still start at the floor.
             const float kBelow = 3.2e-5f;
             const bool rising = target > level_;
-            const float lo = rising ? kFloor : kBelow;
+            // fm1-d50: a rise starts at the floor under the envelope's own level (spec_.zero is level x 2^-6.25), not at an
+            // absolute -60 dB. Roland's D-50 VST, T1 55 / 76, TVA level 100 / 68 / 40: the attack's -30 .. -1 dB marks do not move
+            // with the level (T1 76: -3 dB at 1.14 / 1.13 / 1.09 s); from the absolute floor a quieter partial climbed a shorter
+            // dB distance at the same duration and reached -3 dB late (1.14 / 1.45 / 1.41 s).
+#ifndef D5_RISE_REL
+#define D5_RISE_REL 1
+#endif
+            const float lo = rising ? ((D5_RISE_REL && spec_.zero > 0.0f) ? kFloor * 215.27f * spec_.zero : kFloor) : kBelow;   // 215.27 = 2^6.25 / 2^-1.5: unchanged at the nominal level (chip 131)
             const float from = level_ < lo ? lo : level_;
             const float z = spec_.zero > kFloor ? spec_.zero : kFloor;
             const bool to_zero = target <= z && (seg >= 3 || (seg == 4));
