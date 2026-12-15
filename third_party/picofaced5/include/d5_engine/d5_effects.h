@@ -264,8 +264,11 @@ inline constexpr ChorusType kChorusTypes[8] = {
     {4, {{15.5f, 1.35f, -0.87f, 0, 0}, {0.5f, 0.0f, -0.28f, 0, 0}, {15.5f, 1.35f, -0.82f, 1, 1}, {0.5f, 0.0f, -0.28f, 1, 0}},
      36.0f, false, 0.0f, 0.0f, 0.0f, -1, 20.0f, 0.27f, 0.6f, 47.0f, 8.0f},
     // 8  Dimension: one tap, -0.87 at 3.5 ms, +-0.5 ms sine at depth 50 (pitch 30 cents at 2.8 Hz), right in counter-sweep;
-    //    the depth law still to 40, then x6 per 100 steps (the VST's L/R correlation 0.45 / 0.55 at depth 50 / 100)
-    {2, {{3.5f, 1.0f, -1.0f, 0, 0}, {3.5f, 1.0f, -1.0f, 1, 1}, {}, {}},
+    //    the depth law still to 40, then x6 per 100 steps (the VST's L/R correlation 0.45 / 0.55 at depth 50 / 100).
+    //    The right tap's gain is +1 (the right output is dry - wet_r, so both sides' wets come out the same way up): with
+    //    both gains at -1 the two wets were opposite and cancelled in the mono sum, which then sat 2.8 dB under the VST's at
+    //    rate 30 / depth 50; now +0.3 dB
+    {2, {{3.5f, 1.0f, -1.0f, 0, 0}, {3.5f, 1.0f, 1.0f, 1, 1}, {}, {}},
      46.0f, false, 0.0f, 0.0f, 0.0f, -1, -1.0f, 0.0f, 0.0f, 40.0f, 6.0f},
 };
 
