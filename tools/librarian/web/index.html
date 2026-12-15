@@ -3,6 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#16181c">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
 <title>D-50 librarian · FM-1</title>
 <style>
   :root { --bg: #16181c; --panel: #1f2228; --line: #30343c; --text: #e4e6ea; --dim: #8b919c; --acc: #4fb3a9; --warn: #e0a040;
@@ -17,6 +21,7 @@
   button:disabled { opacity: .45; cursor: default; }
   button.go { background: #22504b; border-color: #2f6d66; }
   button.danger { background: #5a2a20; border-color: #84402f; }
+  #prog { width: 120px; }
   #status { color: var(--dim); margin-left: auto; max-width: 48vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #status.bad { color: var(--bad); } #status.ok { color: var(--acc); }
   main { display: grid; grid-template-columns: 300px 1fr 1fr; min-height: 0; }
@@ -65,11 +70,15 @@
   <button id="backup" disabled>Back up FM-1</button>
   <button id="write" class="go" disabled>Write changes to FM-1</button>
   <button id="revert" disabled>Undo changes</button>
+  <progress id="prog" max="100" value="0" hidden></progress>
   <span id="status">Not connected.</span>
 </header>
 <main>
   <section>
-    <h2>Library <span class="r"><button id="rescan" title="Find new D-50 banks on this Mac (collect.py)">Rescan Mac</button></span></h2>
+    <h2>Library <span class="r"><button id="pickdir" title="The folder with your D-50 banks (read in this browser only)">Bank folder…</button>
+      <button id="rescan" disabled title="Read the bank folder again (new files)">Rescan</button></span></h2>
+    <div class="info">Folder: <span id="foldername">none</span></div>
+    <input type="file" id="dirinput" webkitdirectory multiple hidden>
     <input type="search" id="q" placeholder="Search patch or bank names">
     <div class="scroll" id="lib"></div>
   </section>
@@ -93,7 +102,9 @@
     <div class="kb">
       <label>Preview on <select id="target"><option value="emu">emulator (FM-1 firmware)</option><option value="dev">FM-1</option></select></label>
       <button id="emutoggle">Show emulator</button>
-      <button id="emudata" title="Put the D-50 data (roms/out/*.fmd5) into the emulator; it starts again">Load data into emulator</button>
+      <button id="emudata" title="Your D-50 data (.fmd5: the samples): for the emulator and for writing banks 2..9; kept in this browser">D-50 data…</button>
+      <span class="info" id="dataname">none</span>
+      <input type="file" id="datafile" accept=".fmd5,.bin" hidden>
       <label><input type="checkbox" id="autoplay" checked> play on click</label>
       <label>Oct <select id="oct"><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
       <div class="keys" id="keys"></div>
@@ -103,7 +114,7 @@
     <div class="log" id="log"></div>
   </div>
 </footer>
-<script src="/lib/d50banks.js"></script>
+<script src="lib/d50banks.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

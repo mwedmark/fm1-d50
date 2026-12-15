@@ -1,51 +1,184 @@
-// The D-50 librarian (tools/librarian): the banks on this computer (roms/banks, collect.py), a preview in the FM-1 emulator or on the
-// FM-1, the FM-1's banks read and written over Web MIDI (Roland DT1 / RQ1, d50/d50.cpp), backups, and the data region (banks 2..9) written
-// by the local server through fm1-base's tools/fm1_resources.py.
+// The D-50 librarian (tools/librarian): a static page, no server. The banks in a folder the user picks (File System Access API, or a
+// folder's files from <input webkitdirectory>; read in this browser), a preview in the FM-1 emulator (the firmware built for the
+// browser, emu/) or on the FM-1, the FM-1's banks read and written over Web MIDI (Roland DT1 / RQ1, d50/d50.cpp), backups into the
+// folder (or a .zip), and the data region (banks 2..9 with the samples) written by fm1-base's resource protocol (fm1res.js).
+import { writeRegion, ERRORS as RES_ERRORS } from './fm1res.js';
+import * as S from './store.js';
+
 const B = D50B;                                   // (d50banks.js: a global of the classic script before this one)
 const $ = (id) => document.getElementById(id);
 const PATCH = 448, BANK = B.BANK, INTERNAL = 0x8000;
+const BACKUPS = 'FM-1 backups';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const num = (p) => `${((p >> 3) + 1)}${(p & 7) + 1}`;                 // the D-50's 11..88
 const nameOf = (raw, p) => B.patchName(raw, p) || '(no name)';
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 function say(msg, kind = '') {
   const s = $('status'); s.textContent = msg; s.className = kind;
   const l = $('log'); l.textContent = `${new Date().toLocaleTimeString()} ${msg}\n` + l.textContent.slice(0, 4000);
 }
-async function api(path, opt) {
-  const r = await fetch(path, opt);
-  if (!r.ok) { let e = r.statusText; try { const j = await r.json(); e = j.error || j.log || e; } catch {} throw new Error(e); }
-  return r;
+function progress(pct) {                                       // the header's bar: a number shows it, null hides it
+  const p = $('prog');
+  p.hidden = pct == null;
+  if (pct != null) p.value = pct;
+}
+async function sha1(u8) {
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-1', u8));
+  return [...h].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+function toSyx(raw, devId = 0) {                               // a bulk dump: DT1s of 256 bytes from 02-00-00 (as collect.py writes)
+  const out = [];
+  for (let o = 0; o < raw.length; o += 256) {
+    const a = INTERNAL + o, body = [(a >> 14) & 0x7F, (a >> 7) & 0x7F, a & 0x7F, ...raw.subarray(o, o + 256)];
+    out.push(0xF0, 0x41, devId, 0x14, 0x12, ...body, (128 - (body.reduce((s, x) => s + x, 0) & 0x7F)) & 0x7F, 0xF7);
+  }
+  return Uint8Array.from(out);
 }
 
-// ------------------------------------------------------------------ the library
-const lib = { index: [], cache: new Map(), cur: null, backups: [] };
-async function loadIndex() {
-  lib.index = (await (await api('/api/banks')).json()).banks;
-  lib.backups = await (await api('/api/backups')).json();
+// ------------------------------------------------------------------ the library: the user's bank folder
+// entries: { key, group, label, names }; a key is the bank file's path in the folder, or PATH#k for the k-th bank of an .fmd5.
+// backups: { dir, name, at, banks: [{ file, label, names }], raws (a backup only downloaded, kept for this session) }
+const lib = { folder: null, entries: [], cache: new Map(), cur: null, backups: [], session: [], fmd5: [], skipped: 0 };
+const EXT = /\.(syx|bin|bak|fmd5)$/i;
+const MAXSIZE = { syx: 1 << 20, bin: 65536, bak: 65536, fmd5: 600000 };
+
+async function readFile(path) {
+  const f = lib.folder && lib.folder.files.get(path);
+  if (!f) throw new Error(`${path} is not in the bank folder`);
+  return new Uint8Array(await (await f.get()).arrayBuffer());
+}
+async function bankBytes(key) {
+  if (!lib.cache.has(key)) lib.cache.set(key, B.readBank(await readFile(key)).raw);
+  return lib.cache.get(key);
+}
+
+async function openFolder(folder) {
+  lib.folder = folder; lib.cache.clear(); lib.cur = null;
+  $('rescan').disabled = false;
+  $('foldername').textContent = folder.name;
+  say(`Reading the bank folder ${folder.name}…`);
+  await scan();
+  showData();
+  say(`${lib.entries.length} banks in ${folder.name}` + (lib.backups.length ? `, ${lib.backups.length} FM-1 backups` : '')
+    + (lib.skipped ? ` (${lib.skipped} files that are no D-50 bank left out)` : '') + '. Connect the FM-1 to see its banks.', 'ok');
+}
+async function scan() {
+  const files = lib.folder.files, seen = new Set(), entries = [];
+  lib.backups = []; lib.fmd5 = []; lib.skipped = 0;
+  let index = null;
+  if (files.has('index.json')) {                               // collect.py's list: the names without reading every bank
+    try { index = JSON.parse(new TextDecoder().decode(await readFile('index.json'))).banks; } catch { index = null; }
+  }
+  const top = (p) => (p.includes('/') ? p.split('/')[0] : '');
+  for (const b of index || []) {
+    if (!files.has(b.file) || b.file.startsWith(BACKUPS + '/') || !Array.isArray(b.names) || seen.has(b.sha1)) continue;
+    seen.add(b.sha1);
+    const g = b.group ? b.group.split('/')[0] : top(b.file);
+    entries.push({ key: b.file, group: g, label: label0(b.file, g), names: b.names });
+  }
+  const listed = new Set(entries.map((e) => e.key));
+  let n = 0;
+  for (const [path, f] of files) {
+    if (path.startsWith(BACKUPS + '/')) {
+      const m = /^FM-1 backups\/([^/]+)\/manifest\.json$/.exec(path);
+      if (m) {
+        try {
+          const j = JSON.parse(new TextDecoder().decode(await readFile(path)));
+          if (Array.isArray(j.banks)) lib.backups.push({ ...j, dir: `${BACKUPS}/${m[1]}` });
+        } catch { /* (a manifest that does not read: left out) */ }
+      }
+      continue;
+    }
+    if (!EXT.test(path) || listed.has(path)) continue;
+    const ext = path.split('.').pop().toLowerCase();
+    if (++n % 25 === 0) say(`Reading the bank folder: ${n} files…`);
+    try {
+      const file = await f.get();
+      if (file.size > MAXSIZE[ext]) { lib.skipped++; continue; }
+      const d = new Uint8Array(await file.arrayBuffer());
+      const g = top(path);
+      if (ext === 'fmd5') {
+        const fm = B.parseFmd5(d);
+        lib.fmd5.push({ path, at: file.lastModified || 0 });
+        for (let k = 0; k < fm.banks.length; k++) {
+          const raw = await B.inflateRaw(fm.banks[k].deflated);
+          if (raw.length !== BANK) continue;
+          const h = await sha1(raw);
+          if (seen.has(h)) continue;
+          seen.add(h);
+          const key = `${path}#${k}`;
+          lib.cache.set(key, raw);
+          entries.push({ key, group: g, label: `${label0(path, g)} bank ${k + 1}`, names: B.names(raw) });
+        }
+        continue;
+      }
+      const raw = B.readBank(d).raw, h = await sha1(raw);
+      if (seen.has(h)) continue;
+      seen.add(h);
+      lib.cache.set(path, raw);
+      entries.push({ key: path, group: g, label: label0(path, g), names: B.names(raw) });
+    } catch { lib.skipped++; }
+  }
+  lib.entries = entries.sort((a, b) => (a.group || '~').localeCompare(b.group || '~') || a.key.localeCompare(b.key));
+  lib.backups.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  lib.fmd5.sort((a, b) => b.at - a.at);
   renderLib();
 }
-async function bankBytes(file) {
-  if (!lib.cache.has(file)) {
-    const d = new Uint8Array(await (await api('/api/file?f=' + encodeURIComponent(file))).arrayBuffer());
-    lib.cache.set(file, B.readBank(d).raw);
-  }
-  return lib.cache.get(file);
+const label0 = (path, g) => (g ? path.slice(g.length + 1) : path).replace(/\.(syx|bin|bak|fmd5)$/i, '');
+
+async function pickFolder() {
+  if (!S.canPickFolder()) return $('dirinput').click();
+  let h;
+  try { h = await window.showDirectoryPicker({ id: 'd50-banks', mode: 'read' }); } catch (e) { if (e.name !== 'AbortError') say('The folder could not be opened: ' + e.message, 'bad'); return; }
+  await S.kvSet('dir', h).catch(() => {});
+  try { await openFolder(await S.walkHandle(h)); } catch (e) { say('Reading the folder failed: ' + e.message, 'bad'); }
 }
+async function rescan() {
+  if (!lib.folder) return;
+  $('rescan').disabled = true;
+  try {
+    if (lib.folder.handle) lib.folder = await S.walkHandle(lib.folder.handle);
+    lib.cache.clear();
+    await openFolder(lib.folder);
+  } catch (e) { say('Rescan failed: ' + e.message, 'bad'); } finally { $('rescan').disabled = false; }
+}
+function welcome(kept) {                                        // no folder yet, or a kept one that needs a click to read again
+  const el = $('lib');
+  el.innerHTML = '';
+  const d = document.createElement('div');
+  d.className = 'info';
+  if (kept) {
+    d.innerHTML = `<p>The bank folder <b>${esc(kept.name)}</b> from last time: the browser asks once more before the page reads it.</p>`;
+    const b = document.createElement('button');
+    b.textContent = `Open ${kept.name} again`; b.id = 'reopen';
+    b.onclick = async () => {
+      if (await S.permission(kept, false, true) !== 'granted') return say('Reading the folder was not allowed.', 'bad');
+      try { await openFolder(await S.walkHandle(kept)); } catch (e) { say('Reading the folder failed: ' + e.message, 'bad'); }
+    };
+    d.append(b);
+  } else {
+    d.innerHTML = '<p>Pick the folder that holds your D-50 banks (.syx dumps, raw banks, D-50 plugin bank files, .fmd5 data; in '
+      + 'subfolders too). They are read in this browser only; nothing is uploaded.</p>';
+  }
+  el.append(d);
+}
+
 function renderLib() {
   const q = $('q').value.trim().toLowerCase(), el = $('lib');
+  if (!lib.folder) return;
   el.textContent = '';
   if (q.length >= 2) {                                         // patch names across every bank
     let n = 0;
-    for (const b of lib.index) {
-      const bankHit = b.file.toLowerCase().includes(q);
+    for (const b of lib.entries) {
+      const bankHit = b.key.toLowerCase().includes(q);
       b.names.forEach((nm, p) => {
         if (n > 400 || !(bankHit || nm.toLowerCase().includes(q))) return;
         n++;
         const d = document.createElement('div');
-        d.className = 'hit'; d.innerHTML = `${esc(nm)} <small>${esc(b.file.replace(/\.syx$/, ''))} ${num(p)}</small>`;
-        d.onclick = () => openBank(b.file, p);
-        d.draggable = true; d.ondragstart = (e) => dragPatch(e, { file: b.file, p });
+        d.className = 'hit'; d.innerHTML = `${esc(nm)} <small>${esc(b.label)} ${num(p)}</small>`;
+        d.onclick = () => openBank(b.key, p);
+        d.draggable = true; d.ondragstart = (e) => dragPatch(e, { file: b.key, p });
         el.append(d);
       });
     }
@@ -53,44 +186,50 @@ function renderLib() {
     return;
   }
   const groups = new Map();
-  for (const b of lib.index) { const g = b.group.split('/')[0]; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(b); }
-  if (lib.backups.length) groups.set('FM-1 backups', null);
+  for (const b of lib.entries) { const g = b.group || lib.folder.name; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(b); }
+  const backups = [...lib.session, ...lib.backups];
+  if (backups.length) groups.set(BACKUPS, null);
+  if (!groups.size) el.innerHTML = '<div class="info">No D-50 banks in this folder.</div>';
   for (const [g, list] of groups) {
     const det = document.createElement('details');
-    det.innerHTML = `<summary>${esc(g)} <small>(${list ? list.length : lib.backups.length})</small></summary>`;
-    if (list) for (const b of list) det.append(bankRow(b.file, b.file.slice(g.length + 1).replace(/\.syx$/, '')));
-    else for (const bk of lib.backups) {
+    det.innerHTML = `<summary>${esc(g)} <small>(${list ? list.length : backups.length})</small></summary>`;
+    if (list) for (const b of list) det.append(bankRow(b.key, b.label));
+    else for (const bk of backups) {
       const row = document.createElement('div');
       row.className = 'bank'; row.style.paddingLeft = '14px';
-      row.innerHTML = `<b>${esc(bk.at.replace('T', ' '))}</b> ${esc(bk.name)} <button>Restore…</button>`;
+      row.innerHTML = `<b>${esc(String(bk.at).replace('T', ' '))}</b> ${esc(bk.name || '')}${bk.raws ? ' <small>(downloaded)</small>' : ''} <button>Restore…</button>`;
       row.querySelector('button').onclick = (e) => { e.stopPropagation(); stageRestore(bk); };
       det.append(row);
-      bk.banks.forEach((f, k) => det.append(bankRow(`${bk.dir}/${f.file}`, `  ${k ? k + 1 : 'I'}: ${f.names[0]}…`)));
+      bk.banks.forEach((f, k) => {
+        const key = `${bk.dir}/${f.file}`;
+        if (bk.raws) lib.cache.set(key, bk.raws[k]);
+        det.append(bankRow(key, `  ${k ? k + 1 : 'I'}: ${(f.names && f.names[0]) || ''}…`));
+      });
     }
     el.append(det);
   }
 }
-function bankRow(file, label) {
+function bankRow(key, label) {
   const d = document.createElement('div');
-  d.className = 'bank' + (lib.cur === file ? ' sel' : ''); d.textContent = label; d.title = file;
-  d.onclick = () => openBank(file);
-  d.draggable = true; d.ondragstart = (e) => { drag = { kind: 'bank', file }; e.dataTransfer.setData('text/plain', file); };
+  d.className = 'bank' + (lib.cur === key ? ' sel' : ''); d.textContent = label; d.title = key;
+  d.onclick = () => openBank(key);
+  d.draggable = true; d.ondragstart = (e) => { drag = { kind: 'bank', file: key }; e.dataTransfer.setData('text/plain', key); };
   return d;
 }
-async function openBank(file, flash) {
-  lib.cur = file;
-  const raw = await bankBytes(file);
-  $('libtitle').textContent = file.replace(/\.syx$/, '').split('/').slice(-2).join(' / ');
+async function openBank(key, flash) {
+  let raw;
+  try { raw = await bankBytes(key); } catch (e) { return say(`${key}: ${e.message}`, 'bad'); }
+  lib.cur = key;
+  $('libtitle').textContent = key.replace(/\.(syx|bin|bak)$/i, '').split('/').slice(-2).join(' / ');
   $('libinfo').textContent = 'Click a patch to hear it, drag it onto an FM-1 slot (or the bank onto an FM-1 tab).';
   $('sendbank').disabled = !dev.banks.length;
   grid($('libgrid'), raw, {
-    click: (p) => preview(raw, p),
-    drag: (e, p) => dragPatch(e, { file, p }),
+    click: (p, s) => preview(raw, p, s),
+    drag: (e, p) => dragPatch(e, { file: key, p }),
   });
-  document.querySelectorAll('#lib .bank').forEach((b) => b.classList.toggle('sel', b.title === file));
+  document.querySelectorAll('#lib .bank').forEach((b) => b.classList.toggle('sel', b.title === key));
   if (flash !== undefined) { const s = $('libgrid').children[flash]; s.scrollIntoView({ block: 'center' }); preview(raw, flash, s); }
 }
-const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 function grid(el, raw, h) {
   el.textContent = '';
@@ -108,6 +247,36 @@ function grid(el, raw, h) {
     el.append(s);
   }
 }
+
+// ------------------------------------------------------------------ the D-50 data (.fmd5): the emulator's, and the samples for a new region
+// kept in IndexedDB as { name, bytes (the FMD5 payload), id }; without one picked, the newest .fmd5 in the bank folder
+let data = null;
+async function setData(bytes, name) {
+  const fm = B.parseFmd5(bytes);                               // (checks it; takes a region backup with its RES1 head too)
+  const payload = B.buildFmd5(fm.pcm, fm.banks);
+  data = { name, bytes: payload, id: `${B.crc32(payload).toString(16)}-${payload.length}` };
+  await S.kvSet('data', data).catch(() => {});
+  showData();
+  return data;
+}
+async function getData() {
+  if (data) return data;
+  if (lib.fmd5.length) return setData(await readFile(lib.fmd5[0].path), lib.fmd5[0].path.split('/').pop());
+  throw new Error('no D-50 data: pick your .fmd5 (the samples) with "D-50 data…"');
+}
+function showData() {
+  $('dataname').textContent = data ? data.name : (lib.fmd5.length ? `${lib.fmd5[0].path.split('/').pop()} (from the folder)` : 'none');
+}
+$('datafile').onchange = async (e) => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  try {
+    await setData(new Uint8Array(await f.arrayBuffer()), f.name);
+    say(`D-50 data ${f.name} kept in this browser.`, 'ok');
+    if (emuLoaded) { emuUp = null; await emuReady(); say('The emulator runs with ' + f.name + '.', 'ok'); }
+  } catch (err) { say(`${f.name}: ${err.message}`, 'bad'); }
+  e.target.value = '';
+};
 
 // ------------------------------------------------------------------ drag and drop
 let drag = null;
@@ -268,12 +437,54 @@ async function room() {
 }
 
 // ------------------------------------------------------------------ write, back up, restore
+function midiIo() {                                            // the FM-1's port for fm1res.js: its SysEx that is not D-50's
+  const q = []; let wake = null;
+  const f = (d) => { if (d[1] === 0x41) return; q.push(Array.from(d)); if (wake) { const w = wake; wake = null; w(); } };
+  midi.waiters.push(f);
+  return {
+    send: (b) => midi.out.send(b),
+    drain: () => { q.length = 0; },
+    lost: () => midi.out.state === 'disconnected' || (midi.in && midi.in.state === 'disconnected'),
+    async read(ms) {
+      if (!q.length) {
+        let t;
+        await Promise.race([new Promise((r) => { wake = r; }), new Promise((r) => { t = setTimeout(r, ms); })]);
+        clearTimeout(t); wake = null;
+      }
+      return q.shift() || null;
+    },
+    close: () => { midi.waiters = midi.waiters.filter((w) => w !== f); },
+  };
+}
+async function writeDataRegion() {
+  const d = await getData();
+  say('Building the data region from the samples and the banks…');
+  const pcm = B.parseFmd5(d.bytes).pcm;
+  const banks = [];
+  for (const b of dev.banks) banks.push({ rawLen: BANK, deflated: await B.deflateRaw(b.raw) });
+  const reg = B.region(B.buildFmd5(pcm, banks));
+  say(`Writing the data region (${dev.banks.length} banks, ${(reg.length / 1024) | 0} KB) into the FM-1: about two minutes…`);
+  const io = midiIo();
+  let code;
+  progress(0);
+  try {
+    code = await writeRegion(io, reg, (pct) => {
+      progress(pct);
+      $('status').textContent = `Writing the data region: ${pct | 0} %`;
+    }, { log: (t) => say(t) });
+  } catch (e) {
+    throw new Error(`the data region: ${e.message}`);
+  } finally { io.close(); progress(null); }
+  if (code) throw new Error(`the FM-1 did not take the data region: ${RES_ERRORS[code] || 'code ' + code}`);
+  say('Data region written.', 'ok');
+}
 let armed = 0;
 async function write() {
   if (!changed()) return;
   const regionChg = dev.banks.length !== dev.orig.length || dev.banks.some((b, i) => i && (!dev.orig[i] || !eq(b.raw, dev.orig[i])));
   const intChg = !dev.orig[0] || !eq(dev.banks[0].raw, dev.orig[0]);
   if (regionChg && !dev.fits) return say('The banks do not fit in the data region: take one out.', 'bad');
+  if (regionChg) { try { await getData(); } catch (e) { return say('Banks 2..9 need the samples: ' + e.message, 'bad'); } }
   if (Date.now() - armed > 6000) {
     armed = Date.now();
     $('write').textContent = 'Click again to write' + (regionChg ? ' (banks 2..9: ~2 min, stop playing)' : '');
@@ -285,20 +496,13 @@ async function write() {
   dev.busy = true; ['write', 'read', 'backup'].forEach((id) => ($(id).disabled = true));
   try {
     if (regionChg) {
-      say('Building the data region from the samples and the banks…');
-      const pcm = new Uint8Array(await (await api('/api/pcm')).arrayBuffer());
-      const banks = [];
-      for (const b of dev.banks) banks.push({ rawLen: BANK, deflated: await B.deflateRaw(b.raw) });
-      const reg = B.region(B.buildFmd5(pcm, banks));
-      say(`Writing the data region (${dev.banks.length} banks, ${(reg.length / 1024) | 0} KB) into the FM-1: about two minutes…`);
-      const r = await api('/api/region', { method: 'POST', body: reg });
-      const j = await r.json();
-      say('Data region written. ' + (j.log || '').split('\n').pop(), 'ok');
+      await writeDataRegion();
       await sleep(3000);
     }
     if (intChg) {
       await selectBank(0);
-      await sendDt1(INTERNAL, dev.banks[0].raw, 40, (k, n) => say(`Writing bank I: ${k}/${n}`));
+      await sendDt1(INTERNAL, dev.banks[0].raw, 40, (k, n) => { say(`Writing bank I: ${k}/${n}`); progress((k * 100) / n); });
+      progress(null);
       say('Bank I written (the FM-1 keeps it in its flash).', 'ok');
       await sleep(1500);
     }
@@ -306,29 +510,51 @@ async function write() {
     await readFm1();
     say('Written and read back from the FM-1: ' + (changed() ? 'it differs — check the amber slots.' : 'everything matches.'), changed() ? 'bad' : 'ok');
   } catch (e) {
+    progress(null);
     say('Writing failed: ' + e.message, 'bad');
   } finally { dev.busy = false; renderDev(); ['read', 'backup'].forEach((id) => ($(id).disabled = !midi.out)); }
 }
+const pad = (n) => String(n).padStart(2, '0');
 async function backup() {
   if (dev.busy) return;
   dev.busy = true;
   try {
     say('Backing up: reading every bank from the FM-1…');
-    const banks = await readAllBanks((n) => say(`Backing up: bank ${n}…`));
-    const body = { banks: banks.map((raw, i) => ({ label: label(i), raw: btoa(String.fromCharCode(...raw)) })) };
-    const j = await (await api('/api/backup?name=FM-1', { method: 'POST', body: JSON.stringify(body) })).json();
-    say(`Backed up ${j.banks} banks to roms/banks/${j.dir}`, 'ok');
-    await loadIndex();
+    const raws = await readAllBanks((n) => say(`Backing up: bank ${n}…`));
+    const t = new Date();
+    const stamp = `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())} ${pad(t.getHours())}${pad(t.getMinutes())}${pad(t.getSeconds())}`;
+    const at = `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}T${pad(t.getHours())}:${pad(t.getMinutes())}:${pad(t.getSeconds())}`;
+    const sub = `${stamp} FM-1`, man = { name: 'FM-1', at, banks: [] }, files = [];
+    raws.forEach((raw, k) => {
+      const lb = label(k), file = `${pad(k + 1)} ${lb}.syx`;
+      files.push({ path: `${sub}/${file}`, bytes: toSyx(raw) });
+      man.banks.push({ file, label: lb, names: B.names(raw) });
+    });
+    files.push({ path: `${sub}/manifest.json`, bytes: new TextEncoder().encode(JSON.stringify(man, null, 1)) });
+    const h = lib.folder && lib.folder.handle;
+    if (h && await S.permission(h, true, true) === 'granted') {
+      for (const f of files) await S.writeFile(h, `${BACKUPS}/${f.path}`, f.bytes);
+      say(`Backed up ${raws.length} banks to ${lib.folder.name}/${BACKUPS}/${sub}`, 'ok');
+      const msg = $('status').textContent;
+      lib.folder = await S.walkHandle(h);
+      await scan();
+      say(msg, 'ok');
+    } else {
+      S.download(S.zip(files), `FM-1 backup ${stamp}.zip`);
+      lib.session.unshift({ ...man, dir: `${BACKUPS}/${sub}`, raws });
+      renderLib();
+      say(`Backed up ${raws.length} banks: FM-1 backup ${stamp}.zip downloaded (unzip it into "${BACKUPS}" in your bank folder to keep it listed).`, 'ok');
+    }
   } catch (e) { say('Backup failed: ' + e.message, 'bad'); } finally { dev.busy = false; }
 }
 async function stageRestore(bk) {
   if (!dev.banks.length) return say('Connect and read the FM-1 first, then restore.', 'bad');
   const raws = [];
-  for (const f of bk.banks) raws.push(await bankBytes(`${bk.dir}/${f.file}`));
+  try { for (const f of bk.banks) raws.push(await bankBytes(`${bk.dir}/${f.file}`)); } catch (e) { return say('The backup does not read: ' + e.message, 'bad'); }
   dev.banks = raws.map((raw) => ({ raw: raw.slice(), chg: new Set() }));
   dev.tab = 0;
   renderDev();
-  say(`The backup of ${bk.at.replace('T', ' ')} is staged (${raws.length} banks): Write puts it into the FM-1.`, 'ok');
+  say(`The backup of ${String(bk.at).replace('T', ' ')} is staged (${raws.length} banks): Write puts it into the FM-1.`, 'ok');
 }
 
 // ------------------------------------------------------------------ preview: the emulator or the FM-1
@@ -358,21 +584,21 @@ async function startEmu() {                                    // its Start butt
   for (let i = 0; i < 30; i++) if (await ping()) return true;
   return false;
 }
-async function putEmuData() {
-  const d = new Uint8Array(await (await api('/api/data')).arrayBuffer());
+async function putEmuData(d) {
   const reloaded = new Promise((r) => emu.addEventListener('load', () => r(), { once: true }));
-  emu.contentWindow.postMessage({ d50: 'data', bytes: d, name: 'roms/out' }, location.origin);
+  emu.contentWindow.postMessage({ d50: 'data', bytes: d.bytes.slice(), name: d.name }, location.origin);
   await reloaded;
-  localStorage.setItem('d50lib-emu-data', '1');
+  localStorage.setItem('d50lib-emu-data', d.id);
 }
 function emuReady() {                                          // the emulator running with the D-50 data, once
   if (!emuUp) emuUp = (async () => {
     openEmu();
     say('Starting the emulator…');
     if (!(await startEmu())) throw new Error('the emulator did not start: press its Start button');
-    if (!localStorage.getItem('d50lib-emu-data')) {
-      say('Putting the D-50 data into the emulator (once)…');
-      await putEmuData();
+    const d = await getData();
+    if (localStorage.getItem('d50lib-emu-data') !== d.id) {
+      say(`Putting the D-50 data (${d.name}) into the emulator (once)…`);
+      await putEmuData(d);
       if (!(await startEmu())) throw new Error('the emulator did not start again: press its Start button');
     }
     return true;
@@ -399,23 +625,14 @@ async function preview(raw, p, slotEl) {
   }
 }
 function openEmu() {
-  if (!emuLoaded) { emu.src = '/emu/index.html'; emuLoaded = true; }
+  if (!emuLoaded) { emu.src = 'emu/index.html'; emuLoaded = true; }
   $('emuwrap').classList.add('open'); $('emutoggle').textContent = 'Hide emulator';
 }
 $('emutoggle').onclick = () => {
   if ($('emuwrap').classList.contains('open')) { $('emuwrap').classList.remove('open'); $('emutoggle').textContent = 'Show emulator'; }
   else openEmu();
 };
-$('emudata').onclick = async () => {
-  try {
-    openEmu();
-    if (!(await startEmu())) throw new Error('the emulator did not start: press its Start button');
-    await putEmuData();
-    emuUp = null;
-    await emuReady();
-    say('The emulator runs with the D-50 data (roms/out).', 'ok');
-  } catch (e) { say('Emulator: ' + e.message, 'bad'); }
-};
+$('emudata').onclick = () => $('datafile').click();
 
 // the keyboard: on screen and the computer's keys
 const KEYS = 'awsedftgyhujk';
@@ -455,10 +672,27 @@ $('addbank').onclick = () => { dev.banks.push({ raw: dev.banks[dev.tab].raw.slic
 $('delbank').onclick = () => { if (dev.tab) { dev.banks.splice(dev.tab, 1); dev.tab = Math.min(dev.tab, dev.banks.length - 1); renderDev(); } };
 $('sendbank').onclick = async () => { if (lib.cur && dev.banks.length) putBank(dev.tab, await bankBytes(lib.cur)); };
 $('q').oninput = renderLib;
-$('rescan').onclick = async () => {
-  $('rescan').disabled = true; say('Looking for D-50 banks on this Mac (a minute)…');
-  try { const j = await (await api('/api/collect', { method: 'POST' })).json(); say(j.log.split('\n').pop(), 'ok'); await loadIndex(); }
-  catch (e) { say('Rescan failed: ' + e.message, 'bad'); } finally { $('rescan').disabled = false; }
+$('rescan').onclick = rescan;
+$('pickdir').onclick = pickFolder;
+$('dirinput').onchange = async (e) => {
+  if (!e.target.files || !e.target.files.length) return;
+  await S.kvDel('dir').catch(() => {});
+  try { await openFolder(S.fromFileList(e.target.files)); } catch (err) { say('Reading the folder failed: ' + err.message, 'bad'); }
+  e.target.value = '';
 };
 addEventListener('beforeunload', (e) => { if (changed()) { e.preventDefault(); e.returnValue = ''; } });
-loadIndex().then(() => say(`${lib.index.length} banks in the library. Connect the FM-1 to see its banks.`)).catch((e) => say(e.message, 'bad'));
+
+// ------------------------------------------------------------------ start: the kept folder and data; offline (sw.js)
+async function init() {
+  if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
+  data = await S.kvGet('data').catch(() => null) || null;
+  showData();
+  const h = await S.kvGet('dir').catch(() => null);
+  if (!h) { welcome(null); say('Pick your bank folder to start.'); return; }
+  if (await S.permission(h).catch(() => 'denied') === 'granted') {
+    try { await openFolder(await S.walkHandle(h)); return; } catch (e) { say('Reading the folder failed: ' + e.message, 'bad'); }
+  }
+  welcome(h);
+  say(`Open ${h.name} again to see its banks.`);
+}
+init();
