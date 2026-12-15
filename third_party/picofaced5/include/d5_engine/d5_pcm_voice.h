@@ -64,6 +64,24 @@ inline constexpr float kPcmPitchRefHz = 32000.0f / 128.0f;
 #endif
 inline constexpr float kPcmScale = D5_PCM_GAIN / 32768.0f;
 
+// fm1-d50: Roland's D-50 VST plays its PCM waves brighter at the top than this engine through the FM-1's 32 -> 44.1 kHz
+// resampler: every wave and note the same, B - A -0.4 / -1.4 / -2.4 / -1.6 dB at 11 / 12 / 13.5 / 14.5 kHz (waves 76, 87, 92,
+// 94, 96; notes 36..84 and coarse -2..+2 octaves alike, so not the interpolation, which would follow the rate). The synth
+// partials do not show it (saw, square note 36: within 0.8 dB to 14 kHz). A peak at 13.6 kHz, Q 0.95, +2.57 dB fits the
+// difference within 0.3 dB from 0 to 15 kHz.
+#ifndef D5_PCM_HF
+#define D5_PCM_HF 1
+#endif
+#ifndef D5_PCM_HF_HZ
+#define D5_PCM_HF_HZ 13600.0f
+#endif
+#ifndef D5_PCM_HF_Q
+#define D5_PCM_HF_Q 0.95f
+#endif
+#ifndef D5_PCM_HF_DB
+#define D5_PCM_HF_DB 2.57f
+#endif
+
 class PcmVoice {
 public:
     void note_on(const PcmSampleRef& s, float note, float velocity,
@@ -95,6 +113,10 @@ public:
         }
         sr_ = sample_rate;
         env_.start(env, sample_rate);
+#if D5_PCM_HF
+        hf_set(sample_rate);
+        hz1_ = hz2_ = 0.0f;
+#endif
     }
 
     void note_off() { env_.release(); }
@@ -154,11 +176,38 @@ public:
             if (env_.finished()) active = false;
             out[k] = sample * amp * gain * amp_m;
         }
+#if D5_PCM_HF
+        if (active || hz1_ != 0.0f || hz2_ != 0.0f) {
+            const float b0 = hb0_, b1 = hb1_, b2 = hb2_, a1 = ha1_, a2 = ha2_;
+            float z1 = hz1_, z2 = hz2_;
+            for (int k = 0; k < m; ++k) {
+                const float x = out[k], y = b0 * x + z1;
+                z1 = b1 * x - a1 * y + z2;
+                z2 = b2 * x - a2 * y;
+                out[k] = y;
+            }
+            // a finished partial's filter rings down to exact zero (denormals cost cycles on some cores), then is skipped
+            if (!active && (z1 < 0.0f ? -z1 : z1) + (z2 < 0.0f ? -z2 : z2) < 1.0e-9f) z1 = z2 = 0.0f;
+            hz1_ = z1; hz2_ = z2;
+        }
+#endif
         index_ = index; frac_ = frac; active_ = active;
         pitch_io = pitch; amp_io = amp_m;
     }
 
 private:
+#if D5_PCM_HF
+    // A peak over the top octave, after the interpolation and the envelope: the RBJ peaking biquad at the output rate.
+    void hf_set(float sr) {
+        const float A = std::pow(10.0f, D5_PCM_HF_DB / 40.0f);
+        const float w = 2.0f * 3.14159265f * D5_PCM_HF_HZ / sr;
+        const float cs = std::cos(w), al = std::sin(w) / (2.0f * D5_PCM_HF_Q);
+        const float a0 = 1.0f + al / A;
+        hb0_ = (1.0f + al * A) / a0; hb1_ = -2.0f * cs / a0; hb2_ = (1.0f - al * A) / a0;
+        ha1_ = hb1_; ha2_ = (1.0f - al / A) / a0;
+    }
+    float hb0_ = 1.0f, hb1_ = 0.0f, hb2_ = 0.0f, ha1_ = 0.0f, ha2_ = 0.0f, hz1_ = 0.0f, hz2_ = 0.0f;
+#endif
     PcmSampleRef s_{};
     TvaEnv env_{};
     uint32_t index_ = 0;
