@@ -547,9 +547,9 @@ struct ReverbType {
 #endif
 inline D5_REVERB_TABLE_CONST ReverbType kReverbTypes[32] = {
     {1, 1, 1.529f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4151f, 1.00f, 1.00f, false, 0.00f, 0.89f, 12.00f, 0.37f, false, 0.00f, 0.00f, 0.00f, 0.938f}, //  1 Small Hall   (VST late tail 1.6 s)
-    {1, 6, 1.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4637f, 1.00f, 1.00f, false, 0.00f, 1.00f, 7.00f, 0.74f, false, 0.00f, 0.00f, 0.00f}, //  2 Medium Hall  (VST late tail 2.9 s)
+    {1, 6, 1.30f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.480f, 1.00f, 1.00f, false, 0.00f, 1.00f, 7.00f, 0.74f, false, 0.00f, 0.00f, 0.00f}, //  2 Medium Hall  (VST late tail 2.9 s)
     {1, 5, 0.939f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4926f, 1.00f, 1.00f, false, 0.00f, 1.05f, 7.00f, 0.77f, false, 0.00f, 0.00f, 0.00f, 0.986f}, //  3 Large Hall   (VST late tail 3.2 s)
-    {1, 5, 0.95f, 0, 0, 0.0f, 0.0f, 0.0f, 0.5620f, 1.0f, 1.0f, false, 0.0f, 1.0f, 12.0f, 0.69f}, //  4 Chapel       (VST late tail 6.4 s)
+    {1, 5, 0.95f, 0, 0, 0.0f, 0.0f, 0.0f, 0.568f, 1.0f, 1.0f, false, 0.0f, 1.0f, 12.0f, 0.69f}, //  4 Chapel       (VST late tail 6.4 s)
     {0, 0, 0.774f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.2691f, 1.00f, 1.00f, false, 0.00f, 1.01f, 11.00f, 2.31f, false, 0.00f, 0.00f, 0.00f, 0.563f}, //  5 Box (geometry x0.575: VST energy peaks 20-40 ms)
     {2, 2, 0.440f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.5944f, 1.00f, 1.00f, false, 0.00f, 1.16f, 3.00f, 1.91f, false, 0.00f, 0.00f, 0.00f, 0.470f}, //  6 Small Metal Room (plate ring, geometry x0.56)
     {0, 1, 0.291f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4466f, 1.00f, 1.00f, false, 0.00f, 0.91f, 16.00f, 4.26f, false, 0.00f, 0.00f, 0.00f, 0.597f}, //  7 Small Room   (T60 0.9, geometry x0.66)
@@ -579,8 +579,8 @@ inline D5_REVERB_TABLE_CONST ReverbType kReverbTypes[32] = {
     {3, 0, 0.62f, 170,   0, 0.50f,  0.0f,   0.0f, 0.0000f,  0.13f, 1.0f, false, 0.0f, 1.0f, -1.0f, 1.0f, true,  2.0f,  3.0f}, // 28 Slap Back (short)
     {3, 0, 0.64f, 160,   0, 0.66f,  0.0f,   0.0f, 0.0000f,  0.27f, 1.0f, false, 0.0f, 1.0f, -1.0f, 1.0f, true,  7.1f,  6.3f}, // 29 Slap Back (mid)
     {3, 0, 0.50f, 150,   0, 0.84f,  0.0f,   0.0f, 0.0000f,  0.38f, 1.0f, false, 0.0f, 1.0f, -1.0f, 1.0f, true, 11.8f, 10.5f}, // 30 Slap Back (long)
-    {1, 7, 1.145f, 0.00f, 0.00f, 0.0f, 0.0f, 0.0f, 0.5717f, 1.00f, 1.00f, false, 0.00f, 0.98f, -1.00f, 1.68f, false, 0.00f, 0.00f, 0.00f, 0.999f}, // 31 Twisted Space (T60 ~14 s)
-    {1, 6, 0.322f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.6522f, 1.00f, 1.00f, false, 0.00f, 1.02f, 21.00f, 2.21f, false, 0.00f, 0.00f, 0.00f, 0.901f}, // 32 Space (6.2 s)
+    {1, 7, 0.92f, 0.00f, 0.00f, 0.0f, 0.0f, 0.0f, 0.562f, 1.00f, 1.00f, false, 0.00f, 0.98f, -1.00f, 1.68f, false, 0.00f, 0.00f, 0.00f, 0.999f}, // 31 Twisted Space (T60 ~14 s)
+    {1, 6, 0.38f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.6522f, 1.00f, 1.00f, false, 0.00f, 1.02f, 21.00f, 2.21f, false, 0.00f, 0.00f, 0.00f, 0.901f}, // 32 Space (6.2 s)
 };
 
 #ifdef D5_REVERB_TABLE_EXPERIMENT
