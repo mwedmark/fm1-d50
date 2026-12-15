@@ -493,15 +493,17 @@ private:
 // fm1-d50: the reverse gates' convolution (Reverb::process): K scales the convolved send energy against the hall's output
 // energy, FLOOR adds that much of a model of the hall's energy (the send's, decaying LAM per 4 ms bin, about a 2 s tail) to
 // the measured one so the first bins, before the hall answers, are not lifted; GMAX bounds the gain. Fitted on Roland's
-// D-50 VST, a 150 ms burst into 26 / 27 (suite reverb, ir 18.97 / 23.75 -> 1.88 / 2.69).
+// D-50 VST, a 150 ms burst into 26 / 27 (suite reverb, ir 18.97 / 23.75 -> 1.88 / 2.69). Then FLOOR 0.01 -> 0.02 and GMAX 8 -> 2.5
+// for held notes, which the burst fit left 2.5 / 1.9 dB loud on average (t/rvnote.py, five notes, cutoff 40 / 70): now 2.0 / 1.4,
+// the bursts' ir 2.07 / 2.75 -> 2.07 / 2.41 (GMAX 1.2 or FLOOR 0.04 take more off the held notes and break the bursts).
 #ifndef D5_REV_CONV_GMAX
-#define D5_REV_CONV_GMAX 8.0f
+#define D5_REV_CONV_GMAX 2.5f
 #endif
 #ifndef D5_REV_CONV_LAM
 #define D5_REV_CONV_LAM 0.9727f
 #endif
 #ifndef D5_REV_CONV_FLOOR
-#define D5_REV_CONV_FLOOR 0.01f
+#define D5_REV_CONV_FLOOR 0.02f
 #endif
 #ifndef D5_REV_CONV_K
 #define D5_REV_CONV_K 0.085f
