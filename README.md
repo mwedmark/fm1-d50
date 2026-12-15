@@ -328,7 +328,8 @@ layout and the measurements are in [FM1-BASE.md](FM1-BASE.md).
   `fm1base/xc_d50.c`, the XCHORD mode around them.
 - `tools/`: `d50_pack.js` (the data), `d50_host/` (the engine on a PC: renders and tests), `ci/` (the GitHub build),
   `vst_rig/` (the A/B rig and test suite against the D-50 plugin), `bank_picker/` (an install page that builds the data
-  from your own banks), `to_koa.py` (banks to the plugin's bank files).
+  from your own banks), `to_koa.py` (banks to the plugin's bank files), `librarian/` (a local librarian: your banks, a preview in
+  the emulator, drag and drop onto the FM-1's banks, backup and restore).
 - `rescue_tools/`: stock firmware back onto an FM-1 that does not start (`fm1_rescue.py`, with M-VAVE's V15, `FM-1_015.fwsc`).
 
 The repository began as a copy of [fm1-sf2](https://github.com/mwedmark/fm1-sf2), the FM-1's SoundFont player, and the D-50 first ran on
