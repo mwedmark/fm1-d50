@@ -562,7 +562,7 @@ inline D5_REVERB_TABLE_CONST ReverbType kReverbTypes[32] = {
     {3, 0, 1.00f, 225.0f, 225.1f, 0.13f, 0.0f, 0.0f, 0.0000f, 0.36f, 1.0f, true}, // 13 Cross Delay (VST: R 225.1, L 450.1 x0.36, R 675 x0.13)
     {3, 0, 1.00f, 297.0f, 148.6f, 0.19f, 0.0f, 0.0f, 0.0000f, 0.75f, 1.0f, true}, // 14 Cross Delay (VST: R 148.6, L 445.6 x0.75, R 594 x0.19)
     {1, 6, 1.70f, 0.00f, 0.00f, 0.0f, 150.0f, 0.0f, 0.5500f, 1.0f, 1.0f, false, 0.0f, 0.98f, 22.0f, 1.51f, false, 0.0f, 0.0f, 30.0f, 0.983f}, // 15 Short Gate (VST: flat to 170 ms, then 35 dB / 100 ms; 30 here meets its RT60 better. fb_ov 0.61 rang up: a held C3 climbed 11 dB over 2.5 s)
-    {1, 6, 2.20f, 0.00f, 0.00f, 0.0f, 360.0f, 0.0f, 0.5800f, 1.0f, 1.0f, false, 0.0f, 1.08f, 45.0f, 0.41f, false, 0.0f, 0.0f, 17.5f, 0.978f}, // 16 Long Gate (VST: flat to 400 ms, then 17.5 dB / 100 ms)
+    {1, 6, 2.40f, 0.00f, 0.00f, 0.0f, 360.0f, 0.0f, 0.5500f, 1.0f, 1.0f, false, 0.0f, 1.08f, 45.0f, 0.41f, false, 0.0f, 0.0f, 16.0f, 0.978f}, // 16 Long Gate (VST: flat to 400 ms, then 17.5 dB / 100 ms)
     {1, 5, 0.670f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.6141f, 1.00f, 1.00f, false, 0.00f, 0.76f, 22.00f, 0.64f, false, 0.00f, 0.00f, 0.00f, 0.997f}, // 17 Bright Hall (2.7 s, easier damping x0.85)
     {1, 6, 0.496f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4334f, 1.00f, 1.00f, false, 0.00f, 1.22f, 3.00f, 1.96f, false, 0.00f, 0.00f, 0.00f, 0.983f}, // 18 Large Cave (dark: loop damping x1.25, T60 4.4; fb < 0.53 or it rings)
     {2, 5, 0.261f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.4984f, 1.00f, 1.00f, false, 0.00f, 1.18f, -1.00f, 4.29f, false, 0.00f, 0.00f, 0.00f, 0.918f}, // 19 Steel Pan (plate, metallic)
