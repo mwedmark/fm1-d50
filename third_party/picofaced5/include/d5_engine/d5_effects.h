@@ -577,7 +577,7 @@ inline D5_REVERB_TABLE_CONST ReverbType kReverbTypes[32] = {
     // 28-30 Slap Back (fm1-d50, VST: no single echo but a diffuse cluster that starts 170 / 160 / 150 ms after the note, peaks 50 /
     // 20 / 50 ms later and falls 20 / 11 / 4 dB per 100 ms, L/R correlation 0.00, its energy within 2 dB of the dry's; one or two
     // reflections 6..28 ms first, 6..15 dB under the cluster's peak)
-    {3, 0, 0.62f, 170,   0, 0.50f,  0.0f,   0.0f, 0.0000f,  0.13f, 1.0f, false, 0.0f, 1.0f, -1.0f, 1.0f, true,  2.0f,  3.0f}, // 28 Slap Back (short)
+    {3, 0, 1.00f, 170,   0, 0.45f,  0.0f,   0.0f, 0.0000f,  0.081f, 1.0f, false, 0.0f, 1.0f, -1.0f, 1.0f, true,  2.0f,  3.0f}, // 28 Slap Back (short; wet 1.00 / fb 0.45: held note -4.2 -> 0.0 dB, RT60 0.40 -> 0.33 s, VST 0.26)
     {3, 0, 0.64f, 160,   0, 0.66f,  0.0f,   0.0f, 0.0000f,  0.27f, 1.0f, false, 0.0f, 1.0f, -1.0f, 1.0f, true,  7.1f,  6.3f}, // 29 Slap Back (mid)
     {3, 0, 0.50f, 150,   0, 0.84f,  0.0f,   0.0f, 0.0000f,  0.38f, 1.0f, false, 0.0f, 1.0f, -1.0f, 1.0f, true, 11.8f, 10.5f}, // 30 Slap Back (long)
     {1, 7, 0.92f, 0.00f, 0.00f, 0.0f, 0.0f, 0.0f, 0.562f, 1.00f, 1.00f, false, 0.00f, 0.98f, -1.00f, 1.68f, false, 0.00f, 0.00f, 0.00f, 0.999f}, // 31 Twisted Space (T60 ~14 s)
