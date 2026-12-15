@@ -611,9 +611,30 @@ public:
                 float r2 = phase;
                 if (r2 >= 1.0f - half_e) r2 -= 1.0f;
                 else if (r2 >= e_h - half_e && r2 >= half_e) r2 -= e_h;
+// fm1-d50: the window after the edge centre is 0.8 of munt's (D5_RES_WIN 3): with it the VST's filtered saws at resonance 30 keep
+// more of their upper harmonics (cutoff 40, note 60: h5..h10 were 11..23 dB low). The suite over the post-window's length:
+// 1.0 (munt) 481 / 751.3, 0.85 484 / 739.8, 0.8 485 / 729.5, 0.75 484 / 730.3, 0.68 482 / 731.7, 0.5 478 / 746.4, none 471 / 788.1.
+#ifndef D5_RES_WIN
+#define D5_RES_WIN 3
+#endif
+#ifndef D5_RES_WPOST
+#define D5_RES_WPOST 0.8f
+#endif
                 if (r2 < half_e) {
                     const float w = fast_sin(0.5f * r2 * inv_e);
+#if D5_RES_WIN == 1
+                    if (r2 < 0.0f) res *= w * w;        // the window only before the edge centre
+#elif D5_RES_WIN == 3
+                    if (r2 < 0.0f) res *= w * w;
+                    else if (r2 < D5_RES_WPOST * half_e) {
+                        const float wp = fast_sin(0.5f * r2 * inv_e * (1.0f / D5_RES_WPOST));
+                        res *= wp < 0.0f ? -wp : wp;
+                    }
+#elif D5_RES_WIN == 2
+                    (void)w;                            // no window
+#else
                     res *= (r2 < 0.0f) ? w * w : (w < 0.0f ? -w : w);
+#endif
                 }
                 o += res * res_amp_eff;
             }
