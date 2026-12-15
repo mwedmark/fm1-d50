@@ -1171,7 +1171,9 @@ public:
                     rv_h_ += 0.25f * (rv_eh_ - rv_h_);
                     rv_hm_ = rv_hm_ * D5_REV_CONV_LAM + rv_ex_;
                     c *= D5_REV_CONV_K;
-                    const float gt = std::sqrt(c / (rv_h_ + D5_REV_CONV_FLOOR * rv_hm_ + c * (1.0f / (D5_REV_CONV_GMAX * D5_REV_CONV_GMAX)) + 1e-12f));
+                    // the square root through exp2 / log2: the FM-1's libm has no sqrtf (the link failed on it)
+                    const float q = c / (rv_h_ + D5_REV_CONV_FLOOR * rv_hm_ + c * (1.0f / (D5_REV_CONV_GMAX * D5_REV_CONV_GMAX)) + 1e-12f);
+                    const float gt = q > 1e-20f ? fast_exp2(0.5f * fast_log2(q)) : 0.0f;
                     rv_gt_ = gt;
                     rv_ex_ = rv_eh_ = 0.0f;
                 }
