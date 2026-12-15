@@ -378,8 +378,10 @@ public:
                 res_on_ = true;
                 // fm1-d50: the resonance's own edge has a floor of its own, 2.9 samples: the VST's resonance at cutoff 80..100 sits at
                 // 5.2..5.5 kHz on notes 48..84 (2 x 2.9-3 samples at 32 kHz), where the 2.5-sample edge put it at 6.4..8.4 kHz.
+                // 2.83, not 2.9: the suite's resonance-30 saws at the cap (cutoff 80..100 note 60, 60..100 note 84, kf14 note 72)
+                // meet the VST's peak harmonics within 1.6 dB where 2.9 left them 2.8..4.1 dB low (2.7 / 3.1: worse again).
 #ifndef D5_RES_EDGE_MIN_SAMPLES
-#define D5_RES_EDGE_MIN_SAMPLES 2.9f
+#define D5_RES_EDGE_MIN_SAMPLES 2.83f
 #endif
                 {
                     float rmin = D5_RES_EDGE_MIN_SAMPLES * inc_ * mod.pitch;
