@@ -170,7 +170,7 @@ public:
         // 110 Hz and 0.3 at 300 against the engine (synth and PCM partials alike, saw/square notes 24/36, PCM waves 61/76/100 at
         // note 36: fitted within 0.5 dB from 32 to 570 Hz): a first-order shelf, H(s) = (s + G w) / (s + w), G -2.3 dB, w 2 pi 137 Hz.
 #ifndef D5_TONE_SHELF_DB
-#define D5_TONE_SHELF_DB -2.3f
+#define D5_TONE_SHELF_DB -2.6f   // fm1-d50: -2.6 since s36 (suite scan -2.0 / -2.3 / -2.6 / -2.9)
 #endif
         {
             const float G = std::pow(10.0f, D5_TONE_SHELF_DB / 20.0f);

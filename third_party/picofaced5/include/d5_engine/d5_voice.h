@@ -57,10 +57,10 @@ inline constexpr Structure kStructures[7] = {
 // How far a partial follows one of the three LFOs. The panel writes this as
 // +1..+3 / -1..-3 (which LFO, and in which direction) plus a depth.
 #ifndef D5_TVA_LFO_DB
-#define D5_TVA_LFO_DB 17.5f
+#define D5_TVA_LFO_DB 18.0f   // fm1-d50: 18 since s36 (suite scan 17 / 17.5 / 18 / 18.5)
 #endif
 #ifndef D5_TVF_LFO_UNITS
-#define D5_TVF_LFO_UNITS 26.0f
+#define D5_TVF_LFO_UNITS 25.0f   // fm1-d50: 25 since s36 (suite scan 24 / 25 / 26 / 27)
 #endif
 #ifndef D5_PW_LFO_SWING
 #define D5_PW_LFO_SWING 0.55f
