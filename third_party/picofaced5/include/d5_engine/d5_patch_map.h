@@ -90,6 +90,15 @@ inline float atfold(uint8_t v) {
     return static_cast<float>(raw - 7) * (1.0f / 7.0f);
 }
 
+// fm1-d50: the PW and TVF aftertouch ranges in the D-50 kernel's steps (v1.06 0x10CE / 0x113B): |r| becomes r + (r >> 1),
+// 0, 1, 3, 4, 6, 7, 9, 10 of 10, not r / 7. Full range is unchanged (the VST's full-pressure fits stay as they are).
+inline float atfold_rom(uint8_t v) {
+    const int raw = v > 14 ? 14 : v;
+    const int r = raw < 7 ? 7 - raw : raw - 7;
+    const float q = static_cast<float>(r + (r >> 1)) * 0.1f;
+    return raw < 7 ? -q : q;
+}
+
 // The second curve family, from the same battery: 101 entries spanning
 // exactly 0..1.0 in the firmware's Q15 unit, sitting immediately after the
 // keyfollow table at 0xE28D8. Roughly x^1.8 -- convex, but nothing like the
@@ -148,6 +157,16 @@ inline constexpr float kPModCurve[101] = {
     0.582677f, 0.590551f, 0.598425f, 0.614173f, 0.622047f, 0.629921f, 0.645669f, 0.669291f,
     0.700787f, 0.724409f, 0.748031f, 0.771654f, 0.795276f, 0.826772f, 0.858268f, 0.881890f,
     0.905512f, 0.929134f, 0.952756f, 0.984252f, 1.000000f};
+
+// fm1-d50: the VST's P-Mod LFO depth over kPModCurve's, at depth 0, 10, .. 100, interpolated (see map_common)
+inline float pmod_trim(int d) {
+    static constexpr float kTrim[11] = {0.0f, 0.82f, 0.90f, 0.92f, 0.94f, 0.95f, 0.97f, 0.98f, 0.99f, 1.0f, 1.0f};
+    if (d <= 5) return 0.0f;
+    if (d >= 100) return 1.048f;              // (VST 1226 cents p2p at 100, here 1141 on the curve)
+    if (d < 10) return kTrim[1] * static_cast<float>(d - 5) / 5.0f;
+    const int i = d >= 100 ? 9 : d / 10;
+    return kTrim[i] + (kTrim[i + 1] - kTrim[i]) * static_cast<float>(d - 10 * i) * 0.1f;
+}
 
 // A P-ENV level byte -- panel -50..+50 around 50 -- through the ROM's own
 // magnitude curve (kPEnvLevel, IC25 0x14D5), normalized to -1..+1. The
@@ -374,8 +393,8 @@ inline void map_partial(const uint8_t* p, int index, VoiceSpec& v,
     v.tva_lfo[index] = lfo_route(p[51], p[52]);
     // The three aftertouch ranges, panel -7..+7 stored 0..14, folded to
     // -1..+1: PW depth (offset 12), TVF (34), TVA (53).
-    v.pw_at[index]  = static_cast<float>(atfold(p[12]));
-    v.tvf_at[index] = static_cast<float>(atfold(p[34]));
+    v.pw_at[index]  = atfold_rom(p[12]);
+    v.tvf_at[index] = atfold_rom(p[34]);
     v.tva_at[index] = static_cast<float>(atfold(p[53]));
     // WG Mod Bend Mode, offset 5: how far the pitch wheel reaches this
     // partial at all (IC25 0x0E4D, mode & 3, zero skips). OFF mutes it --
@@ -416,7 +435,11 @@ inline void map_common(const uint8_t* c, ToneSpec& tone) {
     // full scale +-600 cents. The ROM merges the two controller terms
     // additively at 0x1552, ahead of the same 0x0FFF clamp that caps the
     // LFO depth -- a lever and a hard press can overdrive into one clamp.
-    const float pmod = kPModCurve[c[22] > 100 ? 100 : c[22]];
+    // fm1-d50: and trimmed to Roland's D-50 VST (one saw partial on LFO-1, a triangle at rate 50; p2p pitch of the fundamental,
+    // fresh-process renders): on the curve alone the vibrato ran 9 to 24 % deep below depth 50 (VST 36 / 91 / 145 / 272 cents at
+    // 10 / 20 / 30 / 50, here 45 / 99 / 162 / 288) and still at depth 5 (VST none, here 18), within 2 % from 60 to 95.
+    const int pm = c[22] > 100 ? 100 : c[22];
+    const float pmod = kPModCurve[pm] * pmod_trim(pm);
     v.pitch_lfo[0].depth *= pmod;
     v.pitch_lfo[1].depth *= pmod;
     v.lever_amount = kPModCurve[c[23] > 100 ? 100 : c[23]];

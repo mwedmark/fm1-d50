@@ -1,0 +1,7 @@
+pedalboard
+sounddevice
+mido
+python-rtmidi
+numpy
+scipy
+soundfile

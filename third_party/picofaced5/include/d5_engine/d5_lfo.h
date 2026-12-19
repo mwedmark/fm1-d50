@@ -95,6 +95,13 @@ public:
         restart_delay();
     }
 
+    // fm1-d50: a live edit (DT1 into the temporary area, the editor pages): the new rate, wave, delay and sync, phase kept. The
+    // tone's LFOs were only set up by configure, so an edited rate did nothing until the next program change.
+    void respec(const LfoSpec& spec) {
+        spec_ = spec;
+        inc_ = lfo_rate_hz(spec.rate) / sr_;
+    }
+
     // Sync mode 2: any new note in the tone restarts this LFO's phase and
     // its delay in the voices already sounding.
     void retrigger() {
@@ -131,6 +138,22 @@ public:
         // never reaching the static level), the random value is uniform
         // over the full +/-1 and holds for HALF a period (its spread
         // equals the triangle's on every route).
+        // fm1-d50: the EPROM agrees on every shape (v2.10/v1.06 kernel
+        // 0x16C1-0x1728, called from the tick loop at 0x1534). The phase
+        // word counts DOWN by the rate table per tick; triangle =
+        // 2*(0x3FFF-p) below 0x8000 and 2*(p-0xC000) above, sawtooth =
+        // p-0x8000, square = 0x7FFF while p >= 0x8000 else 0, random =
+        // a word read from memory at TM0+0x400 whenever bit 15 of the
+        // phase flips (twice per period). A sync restart (0x1655) loads
+        // p = 0xFFFF, the top of every wave. Rendered against the VST at
+        // rate 40 (tri, saw, square, synced) the pitch tracks match within
+        // a few cents over two periods. Two details where the ROM and the
+        // VST differ, the VST kept: the ROM holds a synced random wave at
+        // +max for its first half period (the VST starts elsewhere), and
+        // a patch load (0x1729) sets every free-running phase to the top,
+        // where the VST sits half a cycle in. The delay law matches the
+        // VST within 15 ms at delays 30..80 (the ROM counts to 0x3F00,
+        // i.e. 1008 not 1024 ticks at delay 100; the VST is nearer 1024).
         switch (spec_.wave) {
             case LfoWave::kSawtooth: v = 1.0f - 2.0f * phase_; break;
             case LfoWave::kSquare:   v = phase_ < 0.5f ? 1.0f : 0.0f; break;
@@ -276,6 +299,9 @@ inline constexpr uint16_t kPEnvTicks[51] = {
     180, 200, 224, 248, 288, 308, 344, 384, 428, 476, 532, 592, 660,
     736, 820, 916, 1020};
 
+#ifndef D5_PENV_SKIP_TICKS
+#define D5_PENV_SKIP_TICKS 2.0f   // fm1-d50: the empty segment still costs two ticks (VST: 0 / 1 / 2 / 3 ticks tried, 2 within 1.6 c after it)
+#endif
 class PitchEnv {
 public:
     void start(const PitchEnvSpec& spec, float sample_rate,
@@ -312,7 +338,9 @@ public:
         // ms, every time, while the TVA is already 2 ms in. Until then the
         // pitch rests on L0. (Two partials on opposite P-ENV modes owe
         // their later phase relation to exactly this area.)
-        pre_ = static_cast<int32_t>(kPEnvStartTicks * sr_ / kTickHz);
+        // fm1-d50: a ramp leaves a tick earlier than a jump lands: the VST's pitch ramps (T1 25/30, either mode) run 10 ms ahead
+        // of a 1.4-tick start, the same shape, so a first segment that ramps waits 0.4 ticks.
+        pre_ = static_cast<int32_t>((jump_[0] ? kPEnvStartTicks : kPEnvStartTicks - 1.0f) * sr_ / kTickHz);
         if (pre_ <= 0) arm(0, spec_.l1);
     }
 
@@ -372,6 +400,16 @@ private:
     void D5_HOT_SHARED(arm)(int seg, float target) {
         seg_ = seg;
         remaining_ = static_cast<int32_t>(t_[seg] * sr_);
+        // fm1-d50: a segment with nothing to travel takes no time but two ticks (D5_PENV_SKIP_TICKS). Roland's D-50 VST, L0 = L1 (0 or 100) or L1 = L2 = 100 with
+        // T1/T2 30..40: its pitch leaves for the next level at once, where the engine held the level for the whole 1.1-3.5 s.
+        {
+            const float d = target - level_;
+            if (d < 1e-4f && d > -1e-4f) {
+                level_ = target; step_ = 0.0f;
+                remaining_ = static_cast<int32_t>(D5_PENV_SKIP_TICKS * sr_ / kTickHz);
+                return;
+            }
+        }
         if (jump_[seg]) {
             level_ = target;          // instant, then hold the tick out
             step_ = 0.0f;

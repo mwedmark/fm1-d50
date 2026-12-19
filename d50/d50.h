@@ -79,6 +79,14 @@ void d50_bend_ch(unsigned part, unsigned value);
  * separate patch or SepCH is OFF (the audio interrupt's, for the channel test). d50_sep: a message on it, as MIDI has it (8x, 9x, Bx, Dx,
  * Ex; the channel is not looked at): notes, the bender, aftertouch, CC 1, 5, 6, 64, 65, 98-101 and 123; nothing else (no volume). */
 unsigned d50_sep_channel(void);
+/* The FM-1's Separate setting (ours): upper 1..16 plays every patch as SEP (SEP-S when it is a solo one), the Upper on that channel and
+ * the Lower on the caller's (d50_note), whatever the patch's key mode and SepCH; 0 (the default) as the patch has it. Main loop; the
+ * caller turns the notes off (d50_panic). */
+void d50_separate(unsigned upper);
+/* The FM-1's CLOCK page (ours, the D-50 has no MIDI sync): chase_samples, Chase Play's step at D50_RATE from the tempo (0: the patch's Chase
+ * Time; kept within 32 ms .. 4.1 s), delay_cms the delay reverb types' echo in hundredths of a ms (0: the type's own; as far as the line
+ * reaches, about 359 ms). Main loop. */
+void d50_sync(unsigned chase_samples, unsigned delay_cms);
 void d50_sep(unsigned status, unsigned d1, unsigned d2);
 /* Channel pressure (aftertouch), 0..127 */
 void d50_pressure(unsigned value);
@@ -146,7 +154,16 @@ void d50_panic(void);
 /* Add n frames at D50_RATE to out (interleaved stereo, Q23, saturated). Audio interrupt. */
 void d50_render(int32_t *out, unsigned n);
 unsigned d50_voices_sounding(void);
+/* The FM-1's Output setting (ours, not the D-50's): 1 MIXED (the default), 0 D-50. In MIXED a patch whose output mode is 2, 3 or 4 plays
+ * both tones on both outputs, each side the average of the two (the mode's reverb feed kept); mode 1 and a WHOLE patch are as before.
+ * D-50 keeps the D-50's routing: the Upper on the right, the Lower on the left. */
+void d50_output_mixed(unsigned on);
 unsigned d50_reverb(void);                               /* 1: the reverb has its lines (in the pool), 0: dry */
+/* HALL (ours: d50/hall.h), Dragonfly Hall, reverb type 33 of a patch (patch block byte 30 = 32, after the D-50's 32 types): v[0] ignored
+ * (the old global switch), then its Size in m (10..50), Decay in tenths of a second (2..100), Pre-delay in ms (0..100), Tone, Early,
+ * Diffuse and Mod (0..100 each), global. The patch's reverb balance and level apply to it as to the D-50's types. Main loop. */
+void d50_hall(const uint8_t *v);
+unsigned d50_hall_words(void);                           /* the 16-bit words of the reverb's pool the hall's lines take at its Size */
 unsigned d50_cores(void);                                /* 2: a share of the sounding voices renders on CPU1 (fm1.toml cpu2) */
 unsigned d50_voice_limit(void);                          /* the CPU guard's cap on each tone's voices, 4..16, at most d50_voices' */
 unsigned d50_split_share(void);                          /* CPU1's share of the sounding voices, in sixteenths */

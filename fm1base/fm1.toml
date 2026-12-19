@@ -16,7 +16,8 @@ resources_what = "D-50 data"
 resources_var = true
 resources_magic = "FMD5"
 backup = true
-emu = ["data"]                   # the browser emulator keeps its data area (the D-50 data you load: web/emu/app.js, issue #40)
+emu = ["data", "midi"]           # the browser emulator keeps its data area (the D-50 data you load: web/emu/app.js, issue #40);
+                                 # midi: Web MIDI ports, and the librarian's preview (tools/librarian) through app.js's message bridge
 words = "words.tsv"
 ble = false
 cpu2 = true

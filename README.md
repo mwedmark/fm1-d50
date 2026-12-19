@@ -24,7 +24,9 @@ It is a work in progress. This README describes what works now and will grow wit
 - **The D-50's sound:**
   - 16 voices at 32 kHz, resampled to the FM-1's 44.1 kHz.
   - Every key mode (Whole, Dual, Split, Separate and their Solo variants), with the D-50's reverb, chorus and EQ.
-  - The CPU runs at 396 MHz. A guard fades a voice out before the audio would drop out.
+  - The CPU runs at 396 MHz. A guard fades a voice out before the audio would drop out, and a voice budget, measured as the patch plays,
+    keeps the voices to what fits the time: a big chord played again or changed reuses the last one's voices instead of piling up on
+    tails still ringing (which made a click at every chord change, XCHORD's above all). Its cap shows as LIMIT on the screen.
 - **Six banks, 384 patches:** the factory card and the PN-D50 card library.
 - **Playing:**
   - **Velocity**, from the FM-1's keys.
@@ -43,22 +45,15 @@ At start the screen shows the D-50's power-on message for two seconds, always in
 `******  Linear Synthesizer  D-50  ******` above `Roland Corporation`, as in the D-50's Owner's Manual. Then the chosen view
 follows.
 
-HOME steps through three views:
-
-1. **The FM-1 screen**, with the patch, its name and the load. Later this becomes a view that uses the FM-1's screen for the D-50 in its own way.
-2. **The LCD at true size:** 2 lines of 40 characters, one pixel a dot. K3 sets the dot height.
-3. **The LCD folded:** each line split in two at column 24, at a size that is easy to read.
+HOME shows the preset browser: VOICES, CPU and OCT above, the patch number and its name large, and its four knobs' values below.
+Hold HOME for 3 seconds to show the D-50's own LCD there instead (folded: each line split in two at column 24); hold it again to hide it.
+The LCD is off at first and is saved with SAVE.
 
 ![The folded view](docs/img/lcd_folded_green.png)
 
-Hold HOME for 3 seconds to step through the LCD's colours:
-- **Green:** an ordinary LCD.
-- **Amber** and **blue:** the backlights of real D-50s.
-
-![Amber](docs/img/lcd_folded_amber.png)
-![Blue](docs/img/lcd_folded_blue.png)
-
-The view and the colour are saved with SAVE.
+The edit buttons (EDIT, ENV, LFO, FX, SEQ, GLO) open pages in large text: the page's title at the top, at the right a chip with what the
+page edits (ALL, UPPER or LOWER, PATCH, GLOBAL), the four knobs' values in a 2 x 2 grid (K1 top left, K2 top right, K3 bottom left,
+K4 bottom right, each with a bar for where it is in its range), and the patch and the page (1/2) at the bottom.
 
 ## The panel
 
@@ -68,25 +63,76 @@ The view and the colour are saved with SAVE.
 | OCT − / OCT + | Octave, −2 to +2 |
 | SELECT / PRESET encoders | The patch, through all banks: 1-11 to 6-88 |
 | ARP | The D-50's CHASE button: Chase Play on or off |
-| HOME | The view; held 3 s, the LCD's colour |
-| K1 | The joystick's X, as on a D-50: the selected tone's partial balance, partial 1 against partial 2 |
-| K2 | The joystick's Y, as on a D-50: the tone balance, the Upper against the Lower tone (the LCD's Bal) |
-| K3 | The LCD's dot height (true-size view) |
-| K4 | The selected tone for K1 and for the EQ and Chorus pages, as the D-50's UPPER and LOWER keys: right the Lower, left the Upper (the Upper at start) |
-| SEL | The D-50's TUNE/FUNCTION page, and back: K1 Master Tune (427.5 to 452.6 Hz in 100 steps, 440.0 at first), K2 Key Transpose (−12 to +12): the FM-1's keys only, as on a D-50; notes from MIDI are not moved. Both kept with SAVE, as the D-50 keeps them over a power cycle; a Master Tune from MIDI (RPN 1) is not kept, as on a D-50 |
-| EDIT | The edit pages in turn (Output Mode, Chase, EQ, Chorus, MIDI Channel: BasicCH, Omni, Control, Local; Data Transfer, below; FM-1 Setup, below), then the play screen |
-| SAVE | Saves the patch, bank, octave, view, colour, the MIDI settings, Master Tune and Key Transpose and the FM-1 Setup page; and bank 1, when SysEx changed it and it is not yet saved (below). Held 2 s: WRITE (below) |
+| REC | XCHORD on or off (below) |
+| HOME | The preset browser; held 3 s, the D-50's LCD on or off |
+| K1 to K4 | On the preset browser: K1 the tone balance (Upper / Lower, the joystick's Y), K2 the partial balance of both tones (Partial 1 / 2, the joystick's X), K3 the cutoff and K4 the resonance of all four partials. On a page: its values |
+| SEL | The edit target: ALL (all four partials, both tones), UPPER or LOWER. Pages of the patch or the settings do not use it |
+| EDIT | 1 FILTER: Cutoff, Resonance, Env Depth, Key Follow (TVF). 2 TONE: Tone Balance, Partial Balance, Key Mode, Split Point. 3 PARTIALS: Upper 1, Upper 2, Lower 1, Lower 2 on or off (the tones' Partial Mute) |
+| ENV | 1 FILTER ENV, 2 AMP ENV: Attack (T1), Decay (T2 to T4 together), Sustain (the sustain level), Release (T5) |
+| LFO | Rate, Delay (LFO-1), Pitch Depth (P-Mod LFO depth), Filter Depth (the TVF's LFO depth) |
+| FX | 1 REVERB: Type 1..33 (its name shows while it turns; 33 is Dragonfly Hall, shown in red), Level, Balance, Output Mode. 2 CHORUS: Type, Rate, Depth, Balance. 3 EQ: Low Freq, Low Gain, High Freq, High Gain. 4 EQ Q: High Q. 5 HALL (global, kept with SAVE): Size 10..50 m, Decay 0.2..10 s, Pre-delay 0..100 ms, Tone. 6 HALL 2: Early, Diffuse, Mod. HALL is a port of Dragonfly Hall Reverb (`d50/hall.h`, `third_party/dragonfly-hall/`) as reverb type 33, after the D-50's 32: a patch chooses it with its reverb type (stored in the patch, byte 30 = 32, by the FM-1's own WRITE and save), and the patch's balance and level apply to it as to any type. These two pages set the hall for every patch that uses it. A real D-50 has no type 33, so a dump (RQ1 answer, Bulk Dump.O) sends it as type 3, Large Hall. Saves made with the old global Reverb D-50 / HALL switch still load; the switch is ignored |
+| SEQ | CHASE: Mode, Level, Time, Chase on or off |
+| GLO | 1 SETUP: Output, Voices, Velocity Curve, Store. 2 MIDI: Channel, Omni, Control, Local. 3 MIDI 2: Separate, Upper Ch, Lower Ch, Pressure. 4 CLOCK: Source, BPM, Chase Sync, Delay Sync. 5 TUNE: Master Tune, Key Transpose. 6 DATA TRANSFER |
+| SAVE | Saves the patch, bank, octave, the LCD view, the MIDI settings, Master Tune and Key Transpose and the SETUP page; and bank 1, when SysEx changed it and it is not yet saved (below). Held 2 s: WRITE (below) |
 
-The joystick's balances are edits of the current patch, as the edit pages' are: they last until another patch is chosen. On an edit page (EDIT), K1 to K4 are that page's parameters instead.
+A button pressed again steps to its next page, and after the last back to the first. A knob on a partial's or a tone's page moves
+the byte in every partial or tone of the target by the same step, each within the D-50's range, so a patch keeps its own balance between
+them; the value shown is the target's first partial's (or tone's). All the page edits are edits of the current patch, sent as DT1s, as the
+D-50's own: they last until another patch is chosen, SysEx reads them back, and WRITE keeps them with the patch.
 
-**EQ** and **Chorus** edit the selected tone (K4 on the play screen; the page's top line says Upper or Lower), with the D-50 firmware's own pages:
-EQ `Lf Lg Hf HQ Hg` (the low frequency 63 to 840 Hz, its gain −12 to +12, the high frequency 250 Hz to 9.5 kHz, its Q 0.3 to 6.0 and gain), and
-Chorus `Type Rate Dpth Bal` (type 1 to 8, the others 0 to 100). EQ has five values for four knobs: K1 moves the cursor (a line under the value),
-K2 changes the value above it. Chorus is K1 to K4, left to right. WRITE keeps them with the patch.
+**Separate** (GLO, MIDI 2) is the FM-1's own: on, every patch plays as the D-50's SEP key mode (SEP-S for a solo patch), the Upper on
+Upper Ch and the Lower on Lower Ch (the FM-1's keys play the Lower; the same channel for both plays both); off (the default), both tones on the basic channel as the patch has them.
+Kept with SAVE.
+
+**Pressure** (GLO, MIDI 2, K4): the keys' pressure as the D-50's aftertouch (and channel pressure on TxCH). OFF by default (and for a
+setting saved before it): many patches bend or add vibrato with aftertouch, and a resting finger's reading wanders. ON, pressure below
+15 % sends nothing and the rest is smoothed. XCHORD never sends it. Kept with SAVE.
+
+**Clock** (GLO, CLOCK) is the FM-1's own, the D-50 has no MIDI sync. Source INT plays at BPM (40 to 240, 120 at first); EXT follows MIDI
+clock (24 a quarter note) and goes back to BPM when the clock has stopped for a second. Chase Sync (OFF, 1/4, 1/8, 1/8T, 1/16, 1/16T) sets
+Chase Play's step to the division in place of the patch's Chase Time (the CHASE page's Time shows and changes the division then; 32 ms to
+4.1 s). Delay Sync sets the echo of the delay reverb types (11 to 14, 20 to 24, 28 to 30: Single Delay, Cross Delay, Delay, Slap Back) to the division, as far
+as the delay line reaches, about 380 ms (longer divisions stop there). The preset browser shows the tempo at the right (INT 120, EXT 128).
+Kept with SAVE.
+
+**Output** (GLO, SETUP) is the FM-1's own: **MIXED** (the default) plays both tones on both outputs in output modes 2 to 4, where the
+D-50 puts the Upper on the right and the Lower on the left; **D-50** keeps the D-50's routing. Mode 1 and a WHOLE patch sound the same in both.
+Master Tune goes from 427.5 to 452.6 Hz in 100 steps (440.0 at first), Key Transpose from −12 to +12: the FM-1's keys only, as on a D-50.
+
+## XCHORD
+
+REC turns XCHORD on: [FM1-xchord](https://github.com/xrcstrecords/fm1-xchord)'s chords, scales, HOLD, strum and 16-step sequencer,
+with its own pages on the screen (in this firmware's green) and its own panel. Its notes play the D-50 as MIDI in does, on xchord's
+channel (EDIT and GLO step it): the basic channel plays the patch (omni on: any channel), and with Separate the Upper's and the Lower's
+channels play their tone. They also go out over USB as xchord sends them. REC again turns it off: its notes end, its sequencer stops,
+and the keys play the D-50 again.
+
+| Control in XCHORD | What it does |
+| --- | --- |
+| Keys | xchord's input: SCALE mode a chord a key, WHITE mode the white keys play and the black keys modify, NOTES mode the notes (with the chord they make named); on the SEQUENCER page the white keys are the 16 steps |
+| HOME | PERFORMANCE: K1 to K4 send the CC bank's four CCs; HOME again there, the other bank (A / B) |
+| SEL | EDIT on or off: a key pressed is selected; K1 to K4 its chord, inversion, octave, sus |
+| ENV | CC EDIT, bank A, again bank B: K1 to K4 the CC numbers |
+| FX | SETUP (channel, light, strum, screen), VELOCITY, SOUND (SYNC, BPM, the steps' CC; xchord's preview SOUND does nothing here: the D-50 plays), SEQ SETUP (audition) |
+| SEQ | The SEQUENCER page on or off |
+| PLAY | The sequencer: INT start or stop, EXT arm or disarm (MIDI Start, Continue and Stop then run it) |
+| ARP | SCALE, WHITE, NOTES mode |
+| LFO | HOLD on or off |
+| EDIT / GLO | xchord's MIDI channel down / up |
+| OCT − / OCT + | Every chord an octave down / up |
+| SELECT | The preset slot (1 to 16) |
+| ALGORITHM / PRESET | The root / the scale |
+| SAVE | The state into the current preset slot, then the FM-1's settings (the D-50's with xchord's state after them) |
+| REC | XCHORD off (xchord's own REC, all notes off, is what leaving does) |
+
+The tempo is the CLOCK page's: SOURCE INT runs xchord's sequencer at BPM, EXT on MIDI clock (it waits for Start once PLAY has armed it).
+SYNC and BPM on xchord's SOUND page change the CLOCK page too. xchord keeps its settings, its 16 slots and its sequence by itself while
+it runs, but only SAVE (in XCHORD or out of it) writes them; SAVE lights out of XCHORD when they changed. They follow the D-50's 20 bytes
+in the settings object, which an older firmware reads as before.
 
 ## MIDI
 
-It receives and sends over USB. The **MIDI Channel** page (EDIT) has the D-50's settings, kept with SAVE:
+It receives and sends over USB. The **MIDI** page (GLO) has the D-50's settings, kept with SAVE:
 
 - **BasicCH** (K1), 1 to 16, default 1: the channel it plays on with omni off, and its SysEx device ID, as on a D-50 (the device ID is the
   basic channel less one: channel 1 is `00`).
@@ -187,7 +233,7 @@ Where the FM-1 differs from a D-50 (docs/D50-FIRMWARE.md):
 - It has no card memory in SysEx: the D-50's card items of the Data Transfer menu have no counterpart, and the FM-1's other banks (C) are not reachable by address. `02 00 00` is the bank that is chosen.
 - It starts a dump itself from the Data Transfer page (below), as the D-50 does from its menu; a computer may also ask for one (RQ1, RQD) at any time.
 
-**Data Transfer** (the EDIT page after MIDI Channel), the D-50's own menu for a librarian that waits for the synth to begin, as D50 Librarian's download does. K1 chooses the item, SAVE starts it (as the D-50's Enter; on this page SAVE does not save the settings), and leaving the page (EDIT, SEL) ends a transfer under way. The items are the D-50's, of the whole internal memory (`02 00 00`: the bank in RAM, with the reverb data once a dump brought them):
+**Data Transfer** (GLO, the sixth page; K1 the item, SAVE starts it), the D-50's own menu for a librarian that waits for the synth to begin, as D50 Librarian's download does. K1 chooses the item, SAVE starts it (as the D-50's Enter; on this page SAVE does not save the settings), and leaving the page (EDIT, SEL) ends a transfer under way. The items are the D-50's, of the whole internal memory (`02 00 00`: the bank in RAM, with the reverb data once a dump brought them):
 
 | Item | What the FM-1 sends |
 | --- | --- |
@@ -210,10 +256,10 @@ The other banks are cards: what is written into one lasts until another bank is 
 A save takes about a second; held notes end when it starts. It writes the flash in two copies, each time the older one, so a save cut short
 (the power, a new SysEx write) leaves the one before.
 
-**FM-1 Setup** (the EDIT page after Data Transfer): the FM-1's own settings, which a D-50 has not; kept with SAVE. K1 is **Store**, Auto or
+**Setup** (GLO, the first page): the FM-1's own settings, which a D-50 has not; kept with SAVE. K1 is **Output** (above), K4 **Store**, Auto or
 SAVE (above). K2 is **Voices**, the polyphony cap: each tone's voices at most, 1 to 16 (16 at start, the D-50's own: 16 notes in Whole, 8 a
 tone in the other key modes). It holds over a program change; voices over a lower cap sound on to their release. The CPU guard, which takes a
-voice away when the load is too high, never goes above it. K3 is **VCrv**, the velocity curve of the FM-1's keys, -5 to +5 (0 at start, as
+voice away when the load is too high, and the voice budget (above) never go above it. K3 is **VCrv**, the velocity curve of the FM-1's keys, -5 to +5 (0 at start, as
 measured): + makes a hard strike needed for the top velocities, - reaches them with less. It acts on the 20 sensed keys (F3 to C5); the
 top row's keys and MIDI in keep their velocity.
 
@@ -250,7 +296,7 @@ A firmware package built with the data is for your own use only.
 
 ## Licence
 
-The firmware is GPL-3.0. The engine is [PicoFaceD5](https://github.com/Michi71/PicoVintageSynthCollection) by Michi71, GPL-3.0, used with
+The firmware is GPL-3.0. XCHORD is [FM1-xchord](https://github.com/xrcstrecords/fm1-xchord), GPL-3.0-only. The engine is [PicoFaceD5](https://github.com/Michi71/PicoVintageSynthCollection) by Michi71, GPL-3.0, used with
 its author's agreement ([Michi71/PicoVintageSynthCollection#194](https://github.com/Michi71/PicoVintageSynthCollection/issues/194)).
 The platform, [fm1-base](https://github.com/charlesvestal/fm1-base) with felucca-bsp, is MPL-2.0. The fm1-base build links no closed
 library: Bluetooth, which would need JieLi's closed libraries, is off. The D-50's data is Roland's and is never part of the firmware or
@@ -269,6 +315,7 @@ layout and the measurements are in [FM1-BASE.md](FM1-BASE.md).
 - [D50.md](D50.md): the D-50 as the target, and the plan
 - [RESEARCH.md](RESEARCH.md): what was found out about the D-50, with sources
 - [FM1-BASE.md](FM1-BASE.md): fm1-base, the build, and the load of every patch
+- [docs/vst-matching/](docs/vst-matching/README.md): how the engine was measured against Roland's D-50 plugin, and the scoreboard
 - [Issues](https://github.com/mwedmark/fm1-d50/issues): what is being worked on
 
 ## What is where
@@ -277,7 +324,12 @@ layout and the measurements are in [FM1-BASE.md](FM1-BASE.md).
 - `d50/`: the glue between the firmware and the engine (`d50.h`, `d50.cpp`), the bank's unpacking, the libm and std headers the toolchain
   lacks, and the 32 to 44.1 kHz resampling filter (`tools/make_resampler.js` writes it).
 - `third_party/picofaced5/`: the engine.
-- `tools/`: `d50_pack.js` (the data), `d50_host/` (the engine on a PC: renders and tests), `ci/` (the GitHub build).
+- `fm1base/xchord/`: FM1-xchord's core and app (GPL-3.0-only; `FROM.txt` says from which commit, and what differs), and
+  `fm1base/xc_d50.c`, the XCHORD mode around them.
+- `tools/`: `d50_pack.js` (the data), `d50_host/` (the engine on a PC: renders and tests), `ci/` (the GitHub build),
+  `vst_rig/` (the A/B rig and test suite against the D-50 plugin), `bank_picker/` (an install page that builds the data
+  from your own banks), `to_koa.py` (banks to the plugin's bank files), `librarian/` (a local librarian: your banks, a preview in
+  the emulator, drag and drop onto the FM-1's banks, backup and restore).
 - `rescue_tools/`: stock firmware back onto an FM-1 that does not start (`fm1_rescue.py`, with M-VAVE's V15, `FM-1_015.fwsc`).
 
 The repository began as a copy of [fm1-sf2](https://github.com/mwedmark/fm1-sf2), the FM-1's SoundFont player, and the D-50 first ran on
