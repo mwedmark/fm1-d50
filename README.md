@@ -65,7 +65,7 @@ The view and the colour are saved with SAVE.
 | Control | What it does |
 | --- | --- |
 | Keys | Play; F3 to G5, with velocity and aftertouch |
-| OCT − / OCT + | Octave, −2 to +2 |
+| OCT − / OCT + | Octave, −2 to +2. The notes of the keys held are released |
 | SELECT / PRESET encoders | The patch, through all banks: 1-11 to 6-88 |
 | ARP | The D-50's CHASE button: Chase Play on or off |
 | HOME | The view; held 3 s, the LCD's colour |
