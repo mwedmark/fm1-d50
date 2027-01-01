@@ -357,6 +357,10 @@ int main(int argc, char **argv)
     check(i >= 2u && i < 6u && !bst.on, (sprintf(line, "banks of noise: %u fit, then a save says so", (unsigned)i), line));
     check((bst_boot(), all_same()) && rule(), "those that fit are there");
     check(bst_reset(0) && (held[0].have = 0, save(i, &src[0]) == BST_SAVED) && (bst_boot(), all_same()), "a bank reset makes room");
+    blank();
+    check(save(8, &src[0]) == BST_SAVED && save(BST_BANKS - 1u, &src[1]) == BST_SAVED && (bst_boot(), all_same()), "bank 9 (the librarian's most) and the last one there is");
+    check(save(BST_BANKS, &src[2]) == BST_FULL && !bst.on && !bst_kept(BST_BANKS) && !bst_reset(BST_BANKS) && (bst_boot(), all_same()),
+          "a bank past the last: no room, and nothing touched");
 
     printf("Bank 1 as a firmware before #112 kept it\n");
     blank();

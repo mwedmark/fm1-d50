@@ -17,7 +17,7 @@
 
 #define BST_SECTORS ((PLAT_XDATA1_HI - PLAT_XDATA1_LO) / 0x1000u)
 #define BST_SPAN 0xF00u                          /* a sector's bytes in use */
-#define BST_BANKS 8u                             /* (the data file's are at most six) */
+#define BST_BANKS 16u                            /* (the data file's: six with d50_pack.js's usual six, nine with tools/bank_picker) */
 #define BST_IMAGE_MAX 12u                        /* an image's sectors at most: more than any bank takes, also one of noise */
 #define BST_PATCHES (D50_BANK_PATCHES * D50_PATCH_BYTES)
 #define BST_RAW (BST_PATCHES + D50_REVERB_BYTES)
@@ -431,6 +431,8 @@ static int bst_step(void)
     uint32_t s, k, from, used;
     if (!bst.on)
         return BST_FAILED;
+    if (bst.bank >= BST_BANKS)                   /* (no place for its head: the bank is not kept) */
+        return bst_end(BST_FULL);
     if (bst.ended && !bst.out) {
         bst_head_t back;
         bst.h.crc = ~bst.h.crc;

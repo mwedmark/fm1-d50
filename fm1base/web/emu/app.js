@@ -5,6 +5,7 @@
 // fm1-base's "data" part (fm1.toml emu = ["data"]) keeps that area in this browser's IndexedDB, so the data is still there after a
 // reload. Nothing is uploaded: the page holds no Roland data of its own, and the firmware without it shows NO D-50 DATA.
 import * as data from "./parts/data.js";
+import * as midi from "./parts/midi.js";
 
 const ID = "d50";                         // fm1.toml's name in lower case: the data part's key
 const RES_BASE = 0x4e000;                 // app.h APP_RES_BASE
@@ -21,7 +22,10 @@ function crc32(u8) {                      // zlib's
 }
 
 async function load(file, say) {
-  const payload = new Uint8Array(await file.arrayBuffer());
+  return loadBytes(new Uint8Array(await file.arrayBuffer()), file, say);
+}
+
+async function loadBytes(payload, file, say) {
   if (payload.length < 16 || String.fromCharCode(...payload.subarray(0, 4)) !== "FMD5") {
     say(`${file.name} is not D-50 data: tools/d50_pack.js makes it (d50_fm1base.fmd5), README.md says how.`);
     return;
@@ -53,8 +57,25 @@ async function load(file, say) {
   location.reload();
 }
 
+
+// The librarian's bridge (tools/librarian): a page of the same origin that holds this emulator in a frame posts
+//   {d50: "midi", bytes: [...]}   a whole MIDI message into the FM-1, as from its USB port (a patch's DT1, notes)
+//   {d50: "data", bytes: Uint8Array, name}   D-50 data (.fmd5) kept as "Load D-50 data" keeps it (the page reloads)
+//   {d50: "ping"}                 answered {d50: "state", on: the emulator runs with its data}
+function bridge(say) {
+  window.addEventListener("message", async (e) => {
+    if (e.origin !== location.origin || !e.data || typeof e.data.d50 !== "string") return;
+    const m = e.data;
+    if (m.d50 === "midi") midi.toDevice(m.bytes);
+    else if (m.d50 === "data") await loadBytes(new Uint8Array(m.bytes), { name: m.name || "the librarian's data" }, say)
+      .catch((err) => say("The data could not be loaded: " + (err && err.message || err)));
+    else if (m.d50 === "ping") e.source.postMessage({ d50: "state", on: !!(await data.current()) }, e.origin);
+  });
+}
+
 export function attach(ctx) {
   const say = ctx.status || ((s) => console.log(s));
+  bridge(say);
   const bar = document.querySelector(".bar");
   if (!bar || document.getElementById("d50-load")) return;
   const input = document.createElement("input");

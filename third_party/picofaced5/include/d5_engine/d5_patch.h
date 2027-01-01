@@ -72,6 +72,7 @@ public:
         spec_ = spec;
         for (int i = 0; i < kVoices; ++i) voices_[i].set_partial_balance(spec.voice.balance);   // fm1-d50: the sounding notes too
         update_lfo_mask();
+        for (int i = 0; i < 3; ++i) lfo_[i].respec(spec.voice.lfo[i]);   // fm1-d50: an edited LFO rate takes effect
         eq_.retune(spec.eq, sr_);
         chorus_.set_type(spec.chorus.type);
         chorus_.set_rate(spec.chorus.rate);
@@ -81,6 +82,7 @@ public:
 
     // Returns false when the pool had nothing to give and the note was
     // dropped -- the caller uses that to leave everything else alone too.
+    // fm1-d50: it always has now (steal_slot).
     bool note_on(int note, float velocity) {
         // The slot comes off a free list, first in first out -- the D-50
         // keeps one per tone at 0xC330/0xC338, entries holding slot+1 with
@@ -91,24 +93,27 @@ public:
         // whatever tail it still had. And when the head is zero the
         // firmware simply raises its no-voice flag and starts nothing:
         // the machine drops the new note rather than stealing a held one.
+        // fm1-d50 (issue #118): here the new note sounds instead, on the
+        // voice of the oldest held note (steal_slot).
         //
         // This runs BEFORE the LFO work: the note-transition handler
         // builds its masks from the slots that actually took a note, so a
         // dropped note is invisible to it -- no phase reset, no delay
         // restart, nothing.
         const bool from_silence = !sounding();
+        int slot = -1;
         if (q_count_ == 0) {
-            // Cannot happen while note-offs arrive in pairs -- the pool
-            // and the governor's limit are the same number. If a note-off
-            // was ever lost and no finger is down, take the pool back.
-            bool any_key = false;
-            for (int i = 0; i < kVoices; ++i) any_key = any_key || key_[i];
-            if (any_key) return false;
-            refill_free_list();
+            slot = steal_slot();
+            // No key down either: cannot happen while note-offs arrive in
+            // pairs -- the pool and the governor's limit are the same
+            // number. If a note-off was ever lost, take the pool back.
+            if (slot < 0) refill_free_list();
         }
-        const int slot = free_q_[q_head_];
-        q_head_ = (q_head_ + 1) % kVoices;
-        --q_count_;
+        if (slot < 0) {
+            slot = free_q_[q_head_];
+            q_head_ = (q_head_ + 1) % kVoices;
+            --q_count_;
+        }
         freed_[slot] = false;
         shedding_[slot] = false;
         // Sync roles per the note-transition handler (EPROM 0x28FC-0x2991):
@@ -126,7 +131,7 @@ public:
             lfo_[0].retrigger();
         }
         voices_[slot].bind_lfos(lfo_);
-        voices_[slot].note_on(spec_.voice, note, velocity, sr_);
+        voices_[slot].note_on(spec_.voice, note, velocity, sr_, active_[slot]);
         note_[slot] = note;
         active_[slot] = true;
         key_[slot] = true;
@@ -155,8 +160,10 @@ public:
             }
             // The slot rejoins the pool at key-up, not when its release
             // ends -- that is what lets a fast passage keep taking voices
-            // whose tails are still audible.
-            if (!freed_[i]) {
+            // whose tails are still audible. fm1-d50: not a slot over the
+            // limit (a cap lowered while it sounded, set_voice_limit):
+            // else the cap would leak back slot by slot as keys come up.
+            if (!freed_[i] && i < limit_) {
                 freed_[i] = true;
                 free_q_[(q_head_ + q_count_) % kVoices] = static_cast<uint8_t>(i);
                 ++q_count_;
@@ -287,6 +294,12 @@ public:
         for (int i = 0; i < kVoices; ++i) n += key_[i] ? 1 : 0;
         return n;
     }
+    // fm1-d50, diagnostic: how many voices the note sounds on with its key down (the FM-1's note-stealing test)
+    int voices_held(int note) const {
+        int n = 0;
+        for (int i = 0; i < kVoices; ++i) n += active_[i] && key_[i] && note_[i] == note ? 1 : 0;
+        return n;
+    }
     // Diagnostic: how many slots are actually rendering right now.
     int voices_sounding() const {
         int n = 0;
@@ -368,12 +381,30 @@ private:
     ToneSpec spec_{};
     float sr_ = 32000.0f;
     Lfo lfo_[3]{};                  // the tone's shared three (see configure)
+    // fm1-d50 (issue #118): the voice a new note takes when every one is held: the oldest note's, by its note-on. One that has fallen
+    // silent under its key (a percussive sound, or the CPU guard's fade) goes before it, as nothing is lost -- but only while fewer than
+    // the limit sound, or the new note would take back the room the guard just made. The stolen note's key-up finds no voice then.
+    // -1: no key is down.
+    int steal_slot() const {
+        int held = 0, oldest = -1, silent = -1;
+        for (int i = 0; i < kVoices; ++i) {
+            if (!key_[i]) continue;
+            if (!active_[i] || shedding_[i]) {
+                silent = i;
+            } else {
+                ++held;
+                if (oldest < 0 || age_[i] > age_[oldest]) oldest = i;
+            }
+        }
+        return silent >= 0 && held < limit_ ? silent : oldest;
+    }
     // The free list: slot numbers waiting to be handed out, oldest
     // release first. Slots outside the current limit simply never enter.
     void refill_free_list() {
         q_head_ = 0;
         q_count_ = 0;
-        for (int i = 0; i < kVoices; ++i) { freed_[i] = false; shedding_[i] = false; }
+        // fm1-d50: a voice still fading stays marked, so that neither the guard nor steal_slot takes it for one that sounds
+        for (int i = 0; i < kVoices; ++i) { freed_[i] = false; shedding_[i] = shedding_[i] && active_[i]; }
         for (int i = 0; i < limit_ && i < kVoices; ++i) {
             if (key_[i]) continue;             // a finger still owns it
             free_q_[q_count_++] = static_cast<uint8_t>(i);
@@ -491,8 +522,8 @@ public:
 #endif
     }
 
-    // fm1-d50: a cap on each tone's voices under what the key mode grants (the CPU guard in the FM-1's d50.cpp); 16: none. New notes past
-    // it find no free slot; voices already sounding are not cut.
+    // fm1-d50: a cap on each tone's voices under what the key mode grants (the CPU guard in the FM-1's d50.cpp); 16: none. A new note past
+    // it takes the oldest held note's voice (Tone::steal_slot); the cap itself cuts no voice that sounds.
     void cap_voices(int cap) {
         cap_ = cap < 1 ? 1 : cap;
         apply_limits();
@@ -742,6 +773,7 @@ private:
 #endif
     SplitJob job_{};
     int cap_ = 16;                          // fm1-d50: cap_voices
+    bool mixed_ = false;                    // fm1-d50: set_output_mixed
     float acc_[4][Tone<16>::kMaxBlock]{};   // upper and lower sums: this core's, the other's
 
 public:
@@ -796,14 +828,32 @@ public:
             // that tone's own side -- the other channel is digitally silent
             // in the VST -- while the other tone goes to its output dry.
             const float lo = ll * lw, up = ul * uw;
-            if (om == 1) {
+            if (mixed_) {
+                // fm1-d50, Output MIXED (set_output_mixed): both tones on both outputs as mode 1 mixes them, each in its own
+                // stereo (its chorus width kept), with the mode's own reverb send. Modes 3 and 4 send one tone at full and return
+                // on one side; here the return reaches both sides, so their send is halved to keep the tail's level.
+                // The level follows the mode as the VST's mono sum (L + R) / 2 does: two equal tones, reverb off, mode 1 sums
+                // 0.7 dB over mode 0 and modes 2-4 1.7 dB (this mix was mode 0's level in every mode).
+                const float g = om == 1 ? 0.5f * 1.084f : 0.5f * 1.216f;
+                const float send = om == 1 ? g * (lo + up) : (om == 2 ? g * up : g * lo);
+                reverb_.process(send, g * (ul * uw + ll * lw), g * (ur * uw + lr * lw), l, r);
+            } else if (om == 1) {
                 reverb_.process(0.5f * (lo + up), lo, up, l, r);
-            } else if (om == 2) {
-                reverb_.process(up, 0.0f, up, l, r);
-                l = lo;
             } else {
-                reverb_.process(lo, lo, 0.0f, l, r);
-                r = up;
+                // fm1-d50: in modes 3 and 4 the tone that skips the reverb still takes the balance's dry factor (Roland's D-50 VST:
+                // balance 100 silences it), and both outputs sit 1.0 dB over mode 2's (tone balance 30 / 50 / 70 / 100, both sides).
+                const float bb = spec_.reverb.balance < 0.0f ? 0.0f : (spec_.reverb.balance > 1.0f ? 1.0f : spec_.reverb.balance);
+                const float dryf = bb > 0.5f ? 2.0f * (1.0f - bb) : 1.0f;
+                constexpr float kMode34 = 1.122f;
+                if (om == 2) {
+                    reverb_.process(up, 0.0f, up, l, r);
+                    l = lo * dryf;
+                } else {
+                    reverb_.process(lo, lo, 0.0f, l, r);
+                    r = up * dryf;
+                }
+                l *= kMode34;
+                r *= kMode34;
             }
         }
         l = saturate(l * spec_.volume);
@@ -848,6 +898,9 @@ public:
     // Panel controls that apply while the patch is playing. Anything that
     // would resize a delay line or restart a voice belongs in configure().
     void set_volume(float v) { spec_.volume = v; }
+    // fm1-d50: the FM-1's Output MIXED. On, output modes 2 to 4 no longer put the Lower on the left and the Upper on the right:
+    // both tones reach both outputs in stereo, as in mode 1, and only the reverb send keeps the mode's choice (mix_with).
+    void set_output_mixed(bool on) { mixed_ = on; }
 #ifdef D5_REVERB_EXTERNAL_POOL
     // fm1-d50: the reverb's delay lines in memory the caller owns (d5_effects.h Reverb::attach); call before configure
     void attach_reverb(ReverbSample* seg0, int n0, ReverbSample* seg1, int n1) { reverb_.attach(seg0, n0, seg1, n1); }
@@ -861,10 +914,17 @@ public:
     // Rebuilding empties the delay lines -- a tail in flight is lost, which
     // is what a type change on the original does too.
     void set_reverb_type(int t) {
-        spec_.reverb.type = t < 0 ? 0 : (t > 31 ? 31 : t);
+#ifdef D5_REVERB_ALT
+        const int top = kReverbAltType;          // fm1-d50: the 33rd type (d5_effects.h)
+#else
+        const int top = 31;
+#endif
+        spec_.reverb.type = t < 0 ? 0 : (t > top ? top : t);
         reverb_.configure(spec_.reverb, sr_);
     }
     int reverb_type() const { return spec_.reverb.type; }
+    // fm1-d50: the delay types' echo at ms, 0 the type's own (Reverb::set_sync; the FM-1's Delay sync)
+    void set_reverb_sync(float ms) { reverb_.set_sync(ms); }
     // Chorus and EQ are per TONE on the real machine; the panel here edits
     // both at once and reads the upper tone back, the same simplification
     // the balance has always used.
@@ -904,6 +964,7 @@ public:
         lower_.set_note_bend(note, st);
     }
     int keys_down() const { return upper_.keys_down() + lower_.keys_down(); }   // (diagnostic)
+    int tone_voices_held(int tone, int note) const { return tone ? lower_.voices_held(note) : upper_.voices_held(note); }   // (diagnostic)
     int tone_keys_down(int tone) const { return tone ? lower_.keys_down() : upper_.keys_down(); }   // (diagnostic: 0 Upper, 1 Lower)
     void set_solo_off(bool off) {
         if (off && !solo_off_) solo_note_[0] = solo_note_[1] = -1;

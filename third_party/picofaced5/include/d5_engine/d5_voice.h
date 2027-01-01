@@ -57,10 +57,10 @@ inline constexpr Structure kStructures[7] = {
 // How far a partial follows one of the three LFOs. The panel writes this as
 // +1..+3 / -1..-3 (which LFO, and in which direction) plus a depth.
 #ifndef D5_TVA_LFO_DB
-#define D5_TVA_LFO_DB 17.5f
+#define D5_TVA_LFO_DB 18.0f   // fm1-d50: 18 since s36 (suite scan 17 / 17.5 / 18 / 18.5)
 #endif
 #ifndef D5_TVF_LFO_UNITS
-#define D5_TVF_LFO_UNITS 26.0f
+#define D5_TVF_LFO_UNITS 25.0f   // fm1-d50: 25 since s36 (suite scan 24 / 25 / 26 / 27)
 #endif
 #ifndef D5_PW_LFO_SWING
 #define D5_PW_LFO_SWING 0.55f
@@ -214,8 +214,11 @@ struct LfoSnap {
 
 class Voice {
 public:
+    // fm1-d50: taken: the voice still sounds another note, which this one cuts (join)
     void note_on(const VoiceSpec& spec, int note, float velocity,
-                 float sample_rate) {
+                 float sample_rate, bool taken = false) {
+        join_ = taken;
+        if (!taken) click_ = 0.0f;
         spec_ = spec;
         sr_ = sample_rate;
         const Structure& st = structure();
@@ -305,8 +308,7 @@ public:
                 const int chip = tva_chip_level(
                     syn.tva_level_byte, syn.tva_velo_byte, syn.reso_byte,
                     isPcm, syn.tva_bias_point, syn.tva_bias_level, key, v127);
-                const float lvl = chip <= 0
-                    ? 0.0f : fast_exp2((chip - 155) * 0.0625f);
+                const float lvl = fast_exp2((chip - 155) * 0.0625f);
                 build_tva_env(syn.tva_bytes, key, v127, lvl, syn.tva_env);
                 spec_.pcm_env[i] = syn.tva_env;
             }
@@ -361,7 +363,7 @@ public:
         const bool b = p2_pcm_ ? pcm_[1].active() : synth_[1].active();
         // A ring structure has nothing left to say once partial 1 is gone:
         // its product is silent without it.
-        return ring_ ? a : (a || b);
+        return (ring_ ? a : (a || b)) || click_ != 0.0f;   // (fm1-d50: or join's fade is not over)
     }
 
     // Control rate: everything the LFOs and the pitch envelope feed changes
@@ -436,7 +438,12 @@ public:
             // from depth 50 on), the cutoff swings kTvfLfoUnits chip units,
             // and the amplitude ducks kTvaLfoDb dB peak to peak, downward
             // from the static level.
-            mod_[i].pw = kPwLfoSwing * spec_.pw_lfo[i].depth * lfo_value(l, spec_.pw_lfo[i])
+            // fm1-d50: the PW LFO only narrows the pulse from its base (D-50 kernel v1.06 0x10CE: (lfo + 0x4000) * (2d + d/2) * 257
+            // >> 16, unipolar), at most kPwLfoSwing of the register at depth 100 (the VST's 143 units from base 0); an inverted route runs the same span
+            // in counter-phase.
+            const float pw_d = spec_.pw_lfo[i].depth;
+            mod_[i].pw = kPwLfoSwing * 0.5f * (pw_d < 0.0f ? -pw_d : pw_d)
+                           * (1.0f + (pw_d < 0.0f ? -1.0f : 1.0f) * lfo_value(l, spec_.pw_lfo[i]))
                        + 0.65f * spec_.pw_at[i] * at_;
             mod_[i].cutoff = (kTvfLfoUnits / 100.0f) * spec_.tvf_lfo[i].depth * lfo_value(l, spec_.tvf_lfo[i])
                            + 0.85f * spec_.tvf_at[i] * at_;   // VST: range 14 at full pressure lifts the centroid 583 -> 1018 Hz
@@ -497,7 +504,9 @@ public:
         else synth_[0].run(1, mod_[0].pitch, 0.0f, mod_[0].amp, 0.0f, &a, &da);
         if (p2_pcm_) pcm_[1].run(1, mod_[1].pitch, 0.0f, mod_[1].amp, 0.0f, &b);
         else synth_[1].run(1, mod_[1].pitch, 0.0f, mod_[1].amp, 0.0f, &b, &db);
-        return mix(a, b, da, db);
+        float v = mix(a, b, da, db);
+        join(&v, 1);
+        return v;
     }
 
     // fm1-d50: n samples added to acc, as n calls of next() would (the LFOs from snap, the tone's per-sample copies; null: from the LFOs
@@ -522,7 +531,9 @@ public:
             else synth_[0].run(m, mod_[0].pitch, dpitch_[0], mod_[0].amp, damp_[0], oa, da);
             if (p2_pcm_) pcm_[1].run(m, mod_[1].pitch, dpitch_[1], mod_[1].amp, damp_[1], ob);
             else synth_[1].run(m, mod_[1].pitch, dpitch_[1], mod_[1].amp, damp_[1], ob, db);
-            for (int k = 0; k < m; ++k) acc[t + k] += mix(oa[k], ob[k], p1_pcm_ ? 0.0f : da[k], p2_pcm_ ? 0.0f : db[k]);
+            for (int k = 0; k < m; ++k) oa[k] = mix(oa[k], ob[k], p1_pcm_ ? 0.0f : da[k], p2_pcm_ ? 0.0f : db[k]);
+            join(oa, m);
+            for (int k = 0; k < m; ++k) acc[t + k] += oa[k];
             mod_count_ -= m;
             t += m;
             if (!active()) { snap_now_ = nullptr; return false; }
@@ -564,6 +575,23 @@ public:
     }
 
 private:
+    // fm1-d50 (issue #118): a note that takes a sounding voice starts its waveforms over, and the output jumped there: on 45 of the
+    // factory bank's 124 tones by more than the sound's own largest step, up to 15 times it, a click. It goes on from the last output
+    // instead, and the difference fades out (to 1/e in 2 ms). y: the voice's next m samples.
+    D5_INL void join(float* y, int m) {
+        if (join_) {
+            click_ = last_ - y[0];
+            join_ = false;
+        }
+        if (click_ != 0.0f) {
+            for (int k = 0; k < m; ++k) {
+                y[k] += click_;
+                click_ *= 0.9845f;
+            }
+            if (click_ < 1.0e-5f && click_ > -1.0e-5f) click_ = 0.0f;
+        }
+        last_ = y[m - 1];
+    }
     D5_INL float mix(float a, float b, float dca, float dcb) const {
         // The asymmetric pulses carry a DC as large as the duty imbalance.
         // Inside the chip that DC is real -- the pair's ring mod multiplies
@@ -586,18 +614,22 @@ private:
         // whereas gating only the direct path is exactly the classic trick
         // of hiding the carrier and keeping the metallic product. Muting
         // partial 2 kills it (Roland's VST: P1 alone has no sidebands).
-        // The product is formed from DC-free partials: the VST's product of
-        // a narrow pulse with a sawtooth is 3 dB QUIETER than a square's,
-        // where the DC leak term (dc * saw, a copy of the other partial)
-        // made ours 3 dB louder. And its level sits above the plain
-        // product of our 0.5-scaled partials: +3.3 dB with two synth
-        // partials, +2.5 with one, +0.2 for PCM x PCM, on every pitch pair,
-        // velocity and envelope level tried (the ratio to P1's direct
-        // output is what was measured, so it tracks both TVAs).
+        // fm1-d50: the product is of the partials with their DC, less the pure DC x DC term the AC-coupled out never passes.
+        // Roland's D-50 VST, ring only, every pair of square PW 0 / 60 / 90 and saw PW 0 / 60: the level does not follow the
+        // pulses' width (a +-1 pulse times a +-1 pulse is +-1), within 0.7 dB of the raw product for all 25 pairs, where the
+        // DC-free product was 5 / 9 / 22 dB short for one, two narrow pulses. With both partials on, the leak terms (one pulse's
+        // DC times the other partial) come out against the direct partial: structure 2, squares PW 24 x 37, balance 33 / 50, P1
+        // and the ring add within 0.5 dB of each alone with the product inverted (as it was: -2.3 / -3.3 dB); structure 4, PCM 85
+        // x square PW 60 / 90: -0.5 dB with the square's DC turned round (a - 2 dc; raw -4.6 / -4.9). Two synth partials: the
+        // raw product inverted (ring_gain_ < 0, ring_dck_ 0); one: the DC turned round (ring_dck_ 2) -- inverting the whole
+        // product there broke structures 4 / 7 with a sawtooth or PCM partner (suite 2.5 -> 6.0, 1.9 -> 8.8).
+        // The level sits above the plain product of our 0.5-scaled partials: +3.3 dB with two synth partials, +2.5 with one,
+        // +0.2 for PCM x PCM, on every pitch pair, velocity and envelope level tried (the ratio to P1's direct output was
+        // measured, so it tracks both TVAs).
         float second;
         if (ring_) {
             second = (spec_.partials_on & 0x2)
-                         ? ring_gain_ * (a_raw - dca_raw) * (b_raw - dcb_raw) : 0.0f;
+                         ? ring_gain_ * ((a_raw - ring_dck_ * dca_raw) * (b_raw - ring_dck_ * dcb_raw) - dca_raw * dcb_raw) : 0.0f;
         } else {
             second = b - dcb;
         }
@@ -610,7 +642,10 @@ private:
         p2_pcm_ = st.p2 == PartialType::kPcm;
         ring_ = st.ring;
         const int ns = (st.p1 == PartialType::kSynth) + (st.p2 == PartialType::kSynth);
-        ring_gain_ = ns == 2 ? 1.46f : (ns == 1 ? 1.33f : 1.0f);
+        // fm1-d50: with the PCM partials 2.4 dB down (kPcmScale) the products with PCM in them come back up: one PCM 1.33 -> 1.63,
+        // PCM x PCM 1.0 -> 1.58 (the VST's ring alone, partial 1 muted, structures 4 / 5 / 7: -1.9 / -1.6 / -4.0 dB short before).
+        ring_gain_ = ns == 2 ? -1.46f : (ns == 1 ? 1.63f : 1.58f);
+        ring_dck_ = ns == 2 ? 0.0f : 2.0f;   // see mix(): two synth partials, the raw product inverted; one, the DC turned round
         // The firmware's balance curve (EPROM bank code 0xB450): the
         // quieter side falls linearly to zero, the louder side RISES from
         // the 80/80 center to 100 at full tilt -- a +2 dB emphasis the
@@ -636,7 +671,7 @@ public:
     }
 private:
     bool p1_pcm_ = false, p2_pcm_ = false, ring_ = false;
-    float ring_gain_ = 1.0f, w1_ = 1.0f, w2_ = 1.0f;
+    float ring_gain_ = 1.0f, ring_dck_ = 2.0f, w1_ = 1.0f, w2_ = 1.0f;
 
     D5_INL static float lfo_value(const float l[3], const LfoRoute& r) {
         const int i = (r.lfo < 0 || r.lfo > 2) ? 0 : r.lfo;
@@ -683,6 +718,8 @@ private:
     float dpitch_[2] = {0.0f, 0.0f};
     float damp_[2] = {0.0f, 0.0f};
     int mod_count_ = 0;
+    float last_ = 0.0f, click_ = 0.0f;  // fm1-d50: join
+    bool join_ = false;
 };
 
 }  // namespace d5

@@ -79,12 +79,12 @@ listen
 midi B0 00 02
 midi C0 00
 wait 200
-tap EDIT
-tap EDIT
-tap EDIT
-tap EDIT
-tap EDIT
-tap EDIT
+tap GLO
+tap GLO
+tap GLO
+tap GLO
+tap GLO
+tap GLO
 wait 100
 turn K1 4
 wait 100

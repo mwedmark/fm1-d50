@@ -40,6 +40,10 @@ struct Env5Spec {
     // -108 -- and munt implements the MT-32 sibling the same way. Rising
     // segments keep durations.
     float r[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    // fm1-d50: per-segment fall in dB/s for a segment into a sustain of 0 that starts at chip zero already (no distance to
+    // travel): Roland's D-50 VST falls from there at the release law's rate of the segment's own time byte (T4 50 / 60 / 80 /
+    // 100: 110 / 35 / 4.5 / 0.3 dB/s, the law's 112 / 36 / 4.2 / 0.5), where the empty segment ended the note at once.
+    float zr[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 };
 
 // ---------------------------------------------------------------------------
@@ -145,18 +149,24 @@ inline constexpr uint8_t kTvaBiasCurve[13] = {
 // Nominal full level (p35=100, neutral velocity range) is 131; a hot
 // strike on a full positive range reaches 155, which is the design
 // ceiling -- 155 + envelope 100 = 255, the chip's full scale.
+inline constexpr int kTvaChipFloor = -13;
+
 inline int tva_chip_level(int p35, int p36, int p14, bool is_pcm,
                           int p37, int p38, int key, int vel127) {
-    // fm1-d50 (issue #95): the Velocity Range's distance from 50 counts 6/16 of the ROM's figure, both the headroom it takes and the
-    // velocity term. At the full value Pizzagogo's Lower (p36 94) moved 23 dB from velocity 24 to 120, where a reference recording of
-    // the patch moves about 8 dB over its strikes; 6/16 gives 9.6. Velocity 100 lands within 0.8 dB of before on every factory patch
-    // (Fantasia unchanged): soft strikes are what change. Fitted on one recording; 16 restores the ROM's.
+    // fm1-d50: the Velocity Range counts in full, as the ROM has it (v1.06 0x09C4-0x0A17). Issue #95 had scaled it to 6/16 from one
+    // recording; Roland's D-50 VST agrees with the ROM instead: a saw at velocity range 100 / 75 / 25 / 0 moves -23.7 / -12.1 / +12.1 /
+    // +23.7 dB from velocity 100 to 20 there and here (6/16 gave -8.7 / -4.5 / +4.5 / +8.6), and the static level steps between the
+    // ranges within 0.8 dB of the VST's. D5_TVA_VELO_Q16 6 restores #95.
 #ifndef D5_TVA_VELO_Q16
-#define D5_TVA_VELO_Q16 6
+#define D5_TVA_VELO_Q16 16
 #endif
     const int d50 = (p36 - 50) * D5_TVA_VELO_Q16 / 16;
     const int mag = d50 < 0 ? -d50 : d50;
-    int base = p35 + 31 - (mag + (mag >> 1)) - (is_pcm ? 0 : p14 >> 1);
+    // fm1-d50: the velocity headroom is the velocity term at velocity 100, (4 x 100 x |range - 50|) >> 8 = (25 x |d|) >> 4, so a
+    // strike at 100 is neutral whatever the range. Roland's D-50 VST: range 100 / 75 / 25 / 0 at velocity 100 all play at the
+    // neutral level (the ROM's 1.5 x |d| left them +1.1 / +0.75 / +0.6 / +0.6 dB hot), and the whole velocity curve then lands
+    // within 0.4 dB of the VST's at velocities 1..127.
+    int base = p35 + 31 - ((25 * mag) >> 4) - (is_pcm ? 0 : p14 >> 1);
     if (base < 0) base = 0;
     const int velT = d50 >= 0 ? (4 * d50 * vel127) >> 8
                               : (4 * (-d50) * (128 - vel127)) >> 8;
@@ -164,8 +174,9 @@ inline int tva_chip_level(int p35, int p36, int p14, bool is_pcm,
     const int pt = (p37 & 0x3F) - 27;
     const int dist = (p37 & 0x40) ? (key - pt) : (pt - key);
     if (dist > 0) {
-        const int prod = kTvaBiasCurve[p38 > 12 ? 12 : p38] * dist;
-        if (prod >= 0x1000) return 0;      // hard mute past the curve
+        // fm1-d50: no mute past the curve. Roland's D-50 VST goes on down to a floor (see the return below): bias level 0 at 12 / 18 /
+        // 24 keys from the point gives -36.0 / -54.3 / -54.2 dB, here -35.8 and then silence.
+        const int prod = kTvaBiasCurve[p38 > 12 ? 12 : p38] * (dist > 64 ? 64 : dist);
         bias = prod >> 5;
     }
     int chip = base + velT - bias;
@@ -174,7 +185,9 @@ inline int tva_chip_level(int p35, int p36, int p14, bool is_pcm,
     // over level 100's neutral at velocity 127, level 80 stays 3.8 dB
     // under it, and a bias point below the key comes off before the cap.
     if (chip > 142) chip = 142;
-    return chip < 0 ? 0 : chip;
+    // fm1-d50: the floor is 144 units (54.2 dB) under level 100's 131, not 0 and silence: the VST holds -54.3 dB there whatever took
+    // the level down (level 100, 60, 30 with bias level 0 at 12..24 keys all land on it).
+    return chip < kTvaChipFloor ? kTvaChipFloor : chip;
 }
 
 // TVF envelope from bytes. D is the effective depth 0..255 the firmware
@@ -231,7 +244,9 @@ inline void build_tvf_env(const EnvBytes& b, int D, int key, Env5Spec& out) {
 inline void build_tva_env(const EnvBytes& b, int key, int vel127,
                           float level, Env5Spec& out) {
     const int kf = env_kf_shift(key, b.time_kf, 4);
-    const int voff = (vel127 - 64) >> (6 - (b.vel_kf > 4 ? 4 : b.vel_kf));
+    // fm1-d50: zero-gated like the key's shift: with velocity keyfollow 0 the VST's attack is the same at velocity 20, 40, 63 and
+    // 127 (0.127 s, T1 50), where the arithmetic shift of a soft velocity still took one rate step (0.140 s under 64).
+    const int voff = b.vel_kf == 0 ? 0 : (vel127 - 64) >> (6 - (b.vel_kf > 4 ? 4 : b.vel_kf));
     out.log_segments = true;
     out.zero = level * fast_exp2(-6.25f);
     for (int k = 0; k < 3; ++k)
@@ -255,8 +270,20 @@ inline void build_tva_env(const EnvBytes& b, int key, int vel127,
     if (b.l[0] == 0) {
         out.t[0] = 0.0f;
     } else {
-        const int idx = env_clamp_idx(b.t[0] + env_law(b.l[0]) / 2 - voff - kf);
-        out.t[0] = env_ramp_seconds(160 + b.l[0], idx) * 0.53f;
+        // fm1-d50: time keyfollow 4 leaves the attack off the key: Roland's D-50 VST, TVA T1 50, keyfollow 4, at notes 36 / 48 / 60
+        // / 72 / 84 and velocities 40 / 100 / 127 (velocity keyfollow 0): the attack takes 0.65 of keyfollow 0's time every time,
+        // five rate steps, where key >> 0 gave the decays' 24 steps either way (0.53 s at note 36, 17 ms at 84). Keyfollow 0..3 and
+        // the velocity term (keyfollow 2, 4) agree as they were; the decays at 4 follow the key.
+        const int kfa = b.time_kf >= 4 ? 5 : kf;
+#ifndef D5_ATK_LAW
+#define D5_ATK_LAW 0.62f   // fm1-d50: 0.62 of the law, not half (see below)
+#endif
+        // fm1-d50: 0.62 of the law, in fractional rate steps. Roland's D-50 VST, T1 76 to L1 25 / 36 / 60 / 100 (held there): the
+        // -3 dB point at 2.34 / 2.03 / 1.69 / 1.50 s; this engine with half the law 1.78 s at L1 36 and 1.57 at 60, now 2.30 /
+        // 2.00 / 1.69 / 1.48.
+        const float fidx = static_cast<float>(b.t[0] - voff - kfa) + D5_ATK_LAW * static_cast<float>(env_law(b.l[0]));
+        const float cidx = fidx < 1.0f ? 1.0f : (fidx > 127.0f ? 127.0f : fidx);
+        out.t[0] = static_cast<float>(160 + b.l[0]) * fast_exp2(cidx * 0.125f) * (1.0f / kRampClock) * 0.53f;
     }
     out.r[0] = 0.0f;
     for (int k = 1; k < 4; ++k) {
@@ -269,6 +296,7 @@ inline void build_tva_env(const EnvBytes& b, int key, int vel127,
         const int idx = env_clamp_idx(env_law(dist) + u125);
         out.t[k] = env_ramp_seconds(dist, idx);
         out.r[k] = 0.0f;
+        out.zr[k] = kRampClock * fast_exp2(-env_clamp_idx(u125) * 0.125f) * (6.0206f / 16.0f);
     }
     // Release: rate-constant, 1.25 on the byte, no law. In dB/s through
     // the 0.376 dB chip unit; Env5's rate semantics resolve the duration
@@ -282,7 +310,7 @@ inline void build_tva_env(const EnvBytes& b, int key, int vel127,
 
 class Env5 {
 public:
-    void start(const Env5Spec& spec, float sample_rate) {
+    void start(const Env5Spec& spec, float sample_rate, float from = 0.0f) {
         spec_ = spec;
         sr_ = sample_rate;
         // No level reset here: a retriggered voice keeps what the ramp
@@ -293,6 +321,13 @@ public:
         // sounding note in one sample. Only construction starts at 0.
         held_ = true;
         arm(0, spec_.l[0]);
+        // fm1-d50: a linear attack that starts no lower than `from` (the TVF's register floor, see SynthVoice) keeps its rate, so
+        // it arrives that much earlier.
+        if (from > 0.0f && !seg_log_ && remaining_ > 0 && level_ < from && spec_.l[0] > from) {
+            remaining_ = static_cast<int32_t>(remaining_ * (spec_.l[0] - from) / (spec_.l[0] - level_));
+            level_ = from;
+            step_ = remaining_ > 0 ? (spec_.l[0] - level_) / remaining_ : 0.0f;
+        }
     }
 
     void release() {
@@ -334,7 +369,7 @@ public:
         }
     }
     D5_INL float level() const {
-        if (spec_.log_segments && remaining_ <= 0 && !coast_ && level_ <= 1.05e-3f) return 0.0f;
+        if (spec_.log_segments && remaining_ <= 0 && !coast_ && level_ <= 1.05e-3f && to_zero_) return 0.0f;
         return level_ < 0.0f ? 0.0f : level_;
     }
 
@@ -427,12 +462,29 @@ private:
             // note, a faint ghost tone. Rises still start at the floor.
             const float kBelow = 3.2e-5f;
             const bool rising = target > level_;
-            const float lo = rising ? kFloor : kBelow;
+            // fm1-d50: a rise starts at the floor under the envelope's own level (spec_.zero is level x 2^-6.25), not at an
+            // absolute -60 dB. Roland's D-50 VST, T1 55 / 76, TVA level 100 / 68 / 40: the attack's -30 .. -1 dB marks do not move
+            // with the level (T1 76: -3 dB at 1.14 / 1.13 / 1.09 s); from the absolute floor a quieter partial climbed a shorter
+            // dB distance at the same duration and reached -3 dB late (1.14 / 1.45 / 1.41 s).
+#ifndef D5_RISE_REL
+#define D5_RISE_REL 1
+#endif
+            const float lo = rising ? ((D5_RISE_REL && spec_.zero > 0.0f) ? kFloor * 215.27f * spec_.zero : kFloor) : kBelow;   // 215.27 = 2^6.25 / 2^-1.5: unchanged at the nominal level (chip 131)
             const float from = level_ < lo ? lo : level_;
             const float z = spec_.zero > kFloor ? spec_.zero : kFloor;
             const bool to_zero = target <= z && (seg >= 3 || (seg == 4));
             const float to = to_zero ? z : (target < kFloor ? kFloor : target);
             coast_ = to_zero && spec_.zero > 0.0f;
+            to_zero_ = to_zero || target < kFloor * 0.5f;   // fm1-d50: a low level held on purpose (the TVA floor) is no silence
+            // At chip zero already, heading for silence: fall at the byte's rate (a release by its own rate law -- the VST
+            // releases a note held at chip zero at T5 45 in 0.4 s, the same slope as from sustain 20, where the empty distance
+            // cut it in one sample).
+            const float zrate = spec_.r[seg] > 0.0f ? spec_.r[seg] : spec_.zr[seg];
+            if (coast_ && target <= 0.0f && zrate > 0.0f && from <= to * 1.001f) {
+                level_ = from; remaining_ = 0; step_ = 0.0f;
+                factor_ = fast_exp2(-zrate * (0.16609640f / sr_));   // 10^(-rate / 20 / sr)
+                return;
+            }
             if (spec_.r[seg] > 0.0f) {
                 // Rate semantics: duration follows from the dB distance.
                 const float dist_db = 20.0f * std::log10(from / to);
@@ -465,6 +517,7 @@ private:
     float factor_ = 1.0f;
     bool seg_log_ = false;
     bool coast_ = false;          // ramping past chip zero at the segment's rate
+    bool to_zero_ = true;         // the segment heads for silence (not a low sustain)
     int32_t remaining_ = 0;
     int seg_ = 0;
     bool held_ = false;
