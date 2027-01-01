@@ -10,6 +10,7 @@
 // 02-00-00, 64 patches). Neither file, nor what this writes, is ever committed.
 'use strict';
 const fs = require('fs');
+const { dirname } = require('path');
 const zlib = require('zlib');
 
 const USER_FLASH = 536576, PCM_BYTES = 524288, PATCH = 448, PATCHES = 64;
@@ -75,5 +76,6 @@ if (banks.length === 1) {
 } else header[4] = 1;
 const out = Buffer.concat(parts);
 if (banks.length <= 1 && out.length > USER_FLASH) throw new Error(`${out.length} bytes: over the ${USER_FLASH} bytes of the user flash`);
+if (!fs.existsSync(dirname(outPath))) fs.mkdirSync(dirname(outPath), { recursive: true });   // (issue #114: roms/out is not in a fresh clone)
 fs.writeFileSync(outPath, out);
 console.log('wrote', outPath, out.length, 'bytes' + (banks.length <= 1 ? `, ${USER_FLASH - out.length} of the user flash left` : `, ${banks.length} banks (version 3)`));
