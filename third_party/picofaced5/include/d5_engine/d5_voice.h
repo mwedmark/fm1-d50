@@ -214,8 +214,11 @@ struct LfoSnap {
 
 class Voice {
 public:
+    // fm1-d50: taken: the voice still sounds another note, which this one cuts (join)
     void note_on(const VoiceSpec& spec, int note, float velocity,
-                 float sample_rate) {
+                 float sample_rate, bool taken = false) {
+        join_ = taken;
+        if (!taken) click_ = 0.0f;
         spec_ = spec;
         sr_ = sample_rate;
         const Structure& st = structure();
@@ -361,7 +364,7 @@ public:
         const bool b = p2_pcm_ ? pcm_[1].active() : synth_[1].active();
         // A ring structure has nothing left to say once partial 1 is gone:
         // its product is silent without it.
-        return ring_ ? a : (a || b);
+        return (ring_ ? a : (a || b)) || click_ != 0.0f;   // (fm1-d50: or join's fade is not over)
     }
 
     // Control rate: everything the LFOs and the pitch envelope feed changes
@@ -497,7 +500,9 @@ public:
         else synth_[0].run(1, mod_[0].pitch, 0.0f, mod_[0].amp, 0.0f, &a, &da);
         if (p2_pcm_) pcm_[1].run(1, mod_[1].pitch, 0.0f, mod_[1].amp, 0.0f, &b);
         else synth_[1].run(1, mod_[1].pitch, 0.0f, mod_[1].amp, 0.0f, &b, &db);
-        return mix(a, b, da, db);
+        float v = mix(a, b, da, db);
+        join(&v, 1);
+        return v;
     }
 
     // fm1-d50: n samples added to acc, as n calls of next() would (the LFOs from snap, the tone's per-sample copies; null: from the LFOs
@@ -522,7 +527,9 @@ public:
             else synth_[0].run(m, mod_[0].pitch, dpitch_[0], mod_[0].amp, damp_[0], oa, da);
             if (p2_pcm_) pcm_[1].run(m, mod_[1].pitch, dpitch_[1], mod_[1].amp, damp_[1], ob);
             else synth_[1].run(m, mod_[1].pitch, dpitch_[1], mod_[1].amp, damp_[1], ob, db);
-            for (int k = 0; k < m; ++k) acc[t + k] += mix(oa[k], ob[k], p1_pcm_ ? 0.0f : da[k], p2_pcm_ ? 0.0f : db[k]);
+            for (int k = 0; k < m; ++k) oa[k] = mix(oa[k], ob[k], p1_pcm_ ? 0.0f : da[k], p2_pcm_ ? 0.0f : db[k]);
+            join(oa, m);
+            for (int k = 0; k < m; ++k) acc[t + k] += oa[k];
             mod_count_ -= m;
             t += m;
             if (!active()) { snap_now_ = nullptr; return false; }
@@ -564,6 +571,23 @@ public:
     }
 
 private:
+    // fm1-d50 (issue #118): a note that takes a sounding voice starts its waveforms over, and the output jumped there: on 45 of the
+    // factory bank's 124 tones by more than the sound's own largest step, up to 15 times it, a click. It goes on from the last output
+    // instead, and the difference fades out (to 1/e in 2 ms). y: the voice's next m samples.
+    D5_INL void join(float* y, int m) {
+        if (join_) {
+            click_ = last_ - y[0];
+            join_ = false;
+        }
+        if (click_ != 0.0f) {
+            for (int k = 0; k < m; ++k) {
+                y[k] += click_;
+                click_ *= 0.9845f;
+            }
+            if (click_ < 1.0e-5f && click_ > -1.0e-5f) click_ = 0.0f;
+        }
+        last_ = y[m - 1];
+    }
     D5_INL float mix(float a, float b, float dca, float dcb) const {
         // The asymmetric pulses carry a DC as large as the duty imbalance.
         // Inside the chip that DC is real -- the pair's ring mod multiplies
@@ -683,6 +707,8 @@ private:
     float dpitch_[2] = {0.0f, 0.0f};
     float damp_[2] = {0.0f, 0.0f};
     int mod_count_ = 0;
+    float last_ = 0.0f, click_ = 0.0f;  // fm1-d50: join
+    bool join_ = false;
 };
 
 }  // namespace d5

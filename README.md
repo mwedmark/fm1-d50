@@ -22,7 +22,8 @@ It is a work in progress. This README describes what works now and will grow wit
 ## What works
 
 - **The D-50's sound:**
-  - 16 voices at 32 kHz, resampled to the FM-1's 44.1 kHz.
+  - 16 voices at 32 kHz, resampled to the FM-1's 44.1 kHz. With every voice held, or the Voices cap reached, a new note takes the oldest held
+    note's voice (a D-50 drops the new note).
   - Every key mode (Whole, Dual, Split, Separate and their Solo variants), with the D-50's reverb, chorus and EQ.
   - The CPU runs at 396 MHz. A guard fades a voice out before the audio would drop out.
 - **Six banks, 384 patches:** the factory card and the PN-D50 card library.
