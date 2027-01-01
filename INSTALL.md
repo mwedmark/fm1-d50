@@ -52,7 +52,7 @@ Good to know:
 
 ## Your banks on the FM-1
 
-Open <https://mwedmark.github.io/fm1-d50/librarian/> (Chrome or Edge). Pick the folder with your D-50 banks, press **Connect FM-1** and
+Open D-50 Banker, <https://mwedmark.github.io/fm1-d50/banker/> (Chrome or Edge). Pick the folder with your D-50 banks, press **Connect FM-1** and
 **Read FM-1**, and back up what is there with **Back up FM-1**. Then drag patches or whole banks onto the FM-1's. Your files stay in your
 browser. What each button does: [tools/librarian/README.md](tools/librarian/README.md).
 

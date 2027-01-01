@@ -1,6 +1,6 @@
-# librarian: the D-50 banks on this computer and on the FM-1
+# D-50 Banker: the D-50 banks on this computer and on the FM-1
 
-A web page for the FM-1's D-50, at **<https://mwedmark.github.io/fm1-d50/librarian/>**. It is a static site: no server of its own, nothing
+A web page for the FM-1's D-50, at **<https://mwedmark.github.io/fm1-d50/banker/>**. It is a static site: no server of its own, nothing
 uploaded. Your banks and your D-50 data are read in the browser and stay on your computer. Use Chrome or Edge (Web MIDI with SysEx, the
 File System Access API).
 
@@ -39,7 +39,7 @@ comes back.
 ## Build
 
 ```
-python3 tools/librarian/build_web.py              # dist/ and d50-librarian.zip (both git-ignored)
+python3 tools/librarian/build_web.py              # dist/ and d50-banker.zip (both git-ignored)
 python3 tools/librarian/build_web.py --serve      # the same, then serves dist/ on http://127.0.0.1:8653/ for development
 ```
 
@@ -57,7 +57,7 @@ After the first visit the service worker keeps the page, `d50banks.js` and the e
 network, and Chrome or Edge can install it as an app (the install icon in the address bar). A new build has a new version: the
 next visit with a network takes it.
 
-`d50-librarian.zip` is the same site in one file, to host elsewhere. Opening its `index.html` straight from the disk (`file://`)
+`d50-banker.zip` is the same site in one file, to host elsewhere. Opening its `index.html` straight from the disk (`file://`)
 does not work: the page uses ES modules, a service worker and WebAssembly, which browsers allow only from a web server. The hosted
 page, installed as an app, is the way to use it offline.
 

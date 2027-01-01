@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the D-50 librarian as a static site: tools/librarian/dist/ (git-ignored) and an offline copy, tools/librarian/d50-librarian.zip.
+"""Build D-50 Banker, the D-50 librarian, as a static site: tools/librarian/dist/ (git-ignored) and an offline copy, tools/librarian/d50-banker.zip.
 
     python3 tools/librarian/build_web.py [--emu fm1base/build/emu] [--serve [PORT]]
 
@@ -23,7 +23,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 DIST = HERE / "dist"
-ZIP = HERE / "d50-librarian.zip"
+ZIP = HERE / "d50-banker.zip"
 NOINDEX = '<meta name="robots" content="noindex, nofollow">'
 BAD_EXT = {".fmd5", ".syx", ".bin", ".bak", ".rom", ".pcm", ".o", ".zip"}
 BAD_BYTES = (b"FMD5\x01", b"FMD5\x02", b"FMD5\x03", b"RES1")
@@ -120,7 +120,7 @@ def build(emu):
     for n in (192, 512):
         (DIST / f"icon-{n}.png").write_bytes(png(n))
     (DIST / "manifest.json").write_text(json.dumps({
-        "name": "D-50 librarian", "short_name": "D-50 librarian",
+        "name": "D-50 Banker", "short_name": "D-50 Banker",
         "description": "The D-50 banks on this computer and on the FM-1: preview, drag and drop, write, back up.",
         "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#16181c", "theme_color": "#16181c",
         "icons": [{"src": "icon-192.png", "sizes": "192x192", "type": "image/png"},
@@ -141,7 +141,7 @@ def build(emu):
         ZIP.unlink()
     with zipfile.ZipFile(ZIP, "w", zipfile.ZIP_DEFLATED) as z:
         for p in files:
-            z.write(p, "d50-librarian/" + p.relative_to(DIST).as_posix())
+            z.write(p, "d50-banker/" + p.relative_to(DIST).as_posix())
     size = sum(p.stat().st_size for p in files)
     print(f"dist/: {len(files)} files, {size // 1024} KB, version {version}; {ZIP.name}: {ZIP.stat().st_size // 1024} KB")
 

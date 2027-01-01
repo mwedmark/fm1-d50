@@ -5,7 +5,7 @@
 
 Writes OUT_DIR/install/index.html and OUT_DIR/firmware/d50-VERSION.fwsc (what tools/make_site.py in fm1-base does for its own
 sites, without the front page, the manual and the emulator: the emulator is the site's root here). Both pages get a link to the
-librarian (issue #129) when OUT_DIR/librarian/ is there. The package carries no
+librarian, D-50 Banker (issue #129), when OUT_DIR/banker/ is there. The package carries no
 Roland data (the workflow builds it without the resource region), so the page installs the firmware only; the D-50's data
 is put in by the person who has it (INSTALL.md). Needs fm1-base at the commit tools/ci/fetch_platform.sh checked out.
 """
@@ -57,14 +57,14 @@ with open(out / "install" / "index.html", "w", encoding="utf-8", newline="\n") a
 # The build, visible on both pages (issue #109): the version (main-<sha>, or the release tag) and the UTC build time.
 built = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 stamp = f'<p class="small build" id="build" style="font-size:.85rem;opacity:.7;margin:.8rem 0 0">Build {html_escape(version)}, {built}</p>\n'
-# and the librarian beside them (issue #129), when the site has it
-link = ('<p class="small" id="librarian" style="margin:.8rem 0 0"><a href="{}librarian/" style="color:inherit">D-50 librarian</a>: '
+# and D-50 Banker, the librarian beside them (issue #129), when the site has it
+link = ('<p class="small" id="banker" style="margin:.8rem 0 0"><a href="{}banker/" style="color:inherit">D-50 Banker</a>: '
         'hear your own D-50 banks, put them on the FM-1 and back up what it has (Chrome or Edge)</p>\n')
-has_librarian = (out / "librarian" / "index.html").exists()
+has_banker = (out / "banker" / "index.html").exists()
 for page, close, up in ((out / "install" / "index.html", "</footer>", "../"), (out / "index.html", "</main>", "")):
     text = page.read_text(encoding="utf-8")
     if text.count(close) != 1:
         raise SystemExit(f"{page} must contain {close} once")
     with open(page, "w", encoding="utf-8", newline="\n") as f:
-        f.write(text.replace(close, (link.format(up) if has_librarian else "") + stamp + close))
+        f.write(text.replace(close, (link.format(up) if has_banker else "") + stamp + close))
 print(f"install page: {out / 'install' / 'index.html'} ({product}, {name}, sha256 {hashlib.sha256(raw).hexdigest()[:12]})")

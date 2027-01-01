@@ -1,4 +1,4 @@
-// The D-50 librarian (tools/librarian): a static page, no server. The banks in a folder the user picks (File System Access API, or a
+// D-50 Banker, the D-50 librarian (tools/librarian): a static page, no server. The banks in a folder the user picks (File System Access API, or a
 // folder's files from <input webkitdirectory>; read in this browser), a preview in the FM-1 emulator (the firmware built for the
 // browser, emu/) or on the FM-1, the FM-1's banks read and written over Web MIDI (Roland DT1 / RQ1, d50/d50.cpp), backups into the
 // folder (or a .zip), and the data region (banks 2..9 with the samples) written by fm1-base's resource protocol (fm1res.js).
