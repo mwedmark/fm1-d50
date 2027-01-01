@@ -12,6 +12,8 @@ Changed here:
   (42 KB instead of 84), `D5_REVERB_EXTERNAL_POOL` takes them as two segments from the caller (`Reverb::attach`), and then the tap line is only as
   long as the farthest tap needs. `D5_REVERB_PROBE` measures the largest value in the lines.
 - `include/d5_engine/d5_patch.h`: `Patch::attach_reverb`.
+- `Tone::steal_slot` there: with every voice held, a new note takes the oldest held note's voice (issue #118); upstream, as the D-50, drops the
+  new note. `include/d5_engine/d5_voice.h` `Voice::join`: such a note goes on from the voice's last output, without a click.
 
 No ROM data is here. `tools/d5_extract/d5_make_blob.py <romdir> <outdir>` turns your own PCM ROMs into `d5_pcm.bin` and `d5_pcm_table.h`
 (put them in `roms/gen/`, which git ignores).

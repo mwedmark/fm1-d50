@@ -81,6 +81,7 @@ public:
 
     // Returns false when the pool had nothing to give and the note was
     // dropped -- the caller uses that to leave everything else alone too.
+    // fm1-d50: it always has now (steal_slot).
     bool note_on(int note, float velocity) {
         // The slot comes off a free list, first in first out -- the D-50
         // keeps one per tone at 0xC330/0xC338, entries holding slot+1 with
@@ -91,24 +92,27 @@ public:
         // whatever tail it still had. And when the head is zero the
         // firmware simply raises its no-voice flag and starts nothing:
         // the machine drops the new note rather than stealing a held one.
+        // fm1-d50 (issue #118): here the new note sounds instead, on the
+        // voice of the oldest held note (steal_slot).
         //
         // This runs BEFORE the LFO work: the note-transition handler
         // builds its masks from the slots that actually took a note, so a
         // dropped note is invisible to it -- no phase reset, no delay
         // restart, nothing.
         const bool from_silence = !sounding();
+        int slot = -1;
         if (q_count_ == 0) {
-            // Cannot happen while note-offs arrive in pairs -- the pool
-            // and the governor's limit are the same number. If a note-off
-            // was ever lost and no finger is down, take the pool back.
-            bool any_key = false;
-            for (int i = 0; i < kVoices; ++i) any_key = any_key || key_[i];
-            if (any_key) return false;
-            refill_free_list();
+            slot = steal_slot();
+            // No key down either: cannot happen while note-offs arrive in
+            // pairs -- the pool and the governor's limit are the same
+            // number. If a note-off was ever lost, take the pool back.
+            if (slot < 0) refill_free_list();
         }
-        const int slot = free_q_[q_head_];
-        q_head_ = (q_head_ + 1) % kVoices;
-        --q_count_;
+        if (slot < 0) {
+            slot = free_q_[q_head_];
+            q_head_ = (q_head_ + 1) % kVoices;
+            --q_count_;
+        }
         freed_[slot] = false;
         shedding_[slot] = false;
         // Sync roles per the note-transition handler (EPROM 0x28FC-0x2991):
@@ -126,7 +130,7 @@ public:
             lfo_[0].retrigger();
         }
         voices_[slot].bind_lfos(lfo_);
-        voices_[slot].note_on(spec_.voice, note, velocity, sr_);
+        voices_[slot].note_on(spec_.voice, note, velocity, sr_, active_[slot]);
         note_[slot] = note;
         active_[slot] = true;
         key_[slot] = true;
@@ -287,6 +291,12 @@ public:
         for (int i = 0; i < kVoices; ++i) n += key_[i] ? 1 : 0;
         return n;
     }
+    // fm1-d50, diagnostic: how many voices the note sounds on with its key down (the FM-1's note-stealing test)
+    int voices_held(int note) const {
+        int n = 0;
+        for (int i = 0; i < kVoices; ++i) n += active_[i] && key_[i] && note_[i] == note ? 1 : 0;
+        return n;
+    }
     // Diagnostic: how many slots are actually rendering right now.
     int voices_sounding() const {
         int n = 0;
@@ -368,12 +378,30 @@ private:
     ToneSpec spec_{};
     float sr_ = 32000.0f;
     Lfo lfo_[3]{};                  // the tone's shared three (see configure)
+    // fm1-d50 (issue #118): the voice a new note takes when every one is held: the oldest note's, by its note-on. One that has fallen
+    // silent under its key (a percussive sound, or the CPU guard's fade) goes before it, as nothing is lost -- but only while fewer than
+    // the limit sound, or the new note would take back the room the guard just made. The stolen note's key-up finds no voice then.
+    // -1: no key is down.
+    int steal_slot() const {
+        int held = 0, oldest = -1, silent = -1;
+        for (int i = 0; i < kVoices; ++i) {
+            if (!key_[i]) continue;
+            if (!active_[i] || shedding_[i]) {
+                silent = i;
+            } else {
+                ++held;
+                if (oldest < 0 || age_[i] > age_[oldest]) oldest = i;
+            }
+        }
+        return silent >= 0 && held < limit_ ? silent : oldest;
+    }
     // The free list: slot numbers waiting to be handed out, oldest
     // release first. Slots outside the current limit simply never enter.
     void refill_free_list() {
         q_head_ = 0;
         q_count_ = 0;
-        for (int i = 0; i < kVoices; ++i) { freed_[i] = false; shedding_[i] = false; }
+        // fm1-d50: a voice still fading stays marked, so that neither the guard nor steal_slot takes it for one that sounds
+        for (int i = 0; i < kVoices; ++i) { freed_[i] = false; shedding_[i] = shedding_[i] && active_[i]; }
         for (int i = 0; i < limit_ && i < kVoices; ++i) {
             if (key_[i]) continue;             // a finger still owns it
             free_q_[q_count_++] = static_cast<uint8_t>(i);
@@ -491,8 +519,8 @@ public:
 #endif
     }
 
-    // fm1-d50: a cap on each tone's voices under what the key mode grants (the CPU guard in the FM-1's d50.cpp); 16: none. New notes past
-    // it find no free slot; voices already sounding are not cut.
+    // fm1-d50: a cap on each tone's voices under what the key mode grants (the CPU guard in the FM-1's d50.cpp); 16: none. A new note past
+    // it takes the oldest held note's voice (Tone::steal_slot); the cap itself cuts no voice that sounds.
     void cap_voices(int cap) {
         cap_ = cap < 1 ? 1 : cap;
         apply_limits();
@@ -904,6 +932,7 @@ public:
         lower_.set_note_bend(note, st);
     }
     int keys_down() const { return upper_.keys_down() + lower_.keys_down(); }   // (diagnostic)
+    int tone_voices_held(int tone, int note) const { return tone ? lower_.voices_held(note) : upper_.voices_held(note); }   // (diagnostic)
     int tone_keys_down(int tone) const { return tone ? lower_.keys_down() : upper_.keys_down(); }   // (diagnostic: 0 Upper, 1 Lower)
     void set_solo_off(bool off) {
         if (off && !solo_off_) solo_note_[0] = solo_note_[1] = -1;
