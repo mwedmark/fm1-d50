@@ -1,7 +1,8 @@
-# librarian: the D-50 banks on this computer and on the FM-1
+# D-50 Banker: the D-50 banks on this computer and on the FM-1
 
-A web page for the FM-1's D-50. It is a static site: no server of its own, nothing uploaded. Your banks and your D-50 data are read
-in the browser and stay on your computer. Use Chrome or Edge (Web MIDI with SysEx, the File System Access API).
+A web page for the FM-1's D-50, at **<https://mwedmark.github.io/fm1-d50/banker/>**. It is a static site: no server of its own, nothing
+uploaded. Your banks and your D-50 data are read in the browser and stay on your computer. Use Chrome or Edge (Web MIDI with SysEx, the
+File System Access API).
 
 - **Library**: pick the folder that holds your D-50 banks (**Bank folder…**). Every bank in it and in its subfolders is listed:
   SysEx bulk dumps (`.syx`), raw 28 672-byte banks, Roland D-50 plugin bank files (`.bin`, and the plugin's renamed `.bak`) and
@@ -38,7 +39,7 @@ comes back.
 ## Build
 
 ```
-python3 tools/librarian/build_web.py              # dist/ and d50-librarian.zip (both git-ignored)
+python3 tools/librarian/build_web.py              # dist/ and d50-banker.zip (both git-ignored)
 python3 tools/librarian/build_web.py --serve      # the same, then serves dist/ on http://127.0.0.1:8653/ for development
 ```
 
@@ -47,13 +48,16 @@ python3 tools/librarian/build_web.py --serve      # the same, then serves dist/ 
 `sw.js`, the service worker with this build's version and file list. The build refuses to put any Roland data in it (data files,
 data headers, D-50 SysEx). Put `dist/` on any static web host over HTTPS, in a subfolder if you like: every URL in it is relative.
 
+A push to `main` builds it with that commit's emulator and publishes it on GitHub Pages (`.github/workflows/release.yml`), beside the
+emulator and the install page. It shares their origin, so D-50 data loaded into the emulator on one page is there on the other too.
+
 ## Offline
 
 After the first visit the service worker keeps the page, `d50banks.js` and the emulator, so the page opens and works without a
 network, and Chrome or Edge can install it as an app (the install icon in the address bar). A new build has a new version: the
 next visit with a network takes it.
 
-`d50-librarian.zip` is the same site in one file, to host elsewhere. Opening its `index.html` straight from the disk (`file://`)
+`d50-banker.zip` is the same site in one file, to host elsewhere. Opening its `index.html` straight from the disk (`file://`)
 does not work: the page uses ES modules, a service worker and WebAssembly, which browsers allow only from a web server. The hosted
 page, installed as an app, is the way to use it offline.
 

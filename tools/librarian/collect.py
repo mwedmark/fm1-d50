@@ -124,7 +124,7 @@ def main():
             n += 1
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(L.to_syx(raw))
-        e = {"sha1": h, "file": str(out.relative_to(dest)), "group": g, "names": L.names(raw),
+        e = {"sha1": h, "file": out.relative_to(dest).as_posix(), "group": g, "names": L.names(raw),
              "sources": sorted({str(s[0]) for s in srcs})}
         index["banks"].append(e)
         seen[h] = e

@@ -51,7 +51,7 @@ Nothing has been compared against a real D-50.
 ## 5. Tools and documentation (no effect on the firmware)
 
 - `tools/vst_rig/`: the A/B rig and the 648-case test suite. This is about 76 % of all changed files.
-- `tools/librarian/`: a local D-50 librarian as a static page, with preview in the emulator.
+- **D-50 Banker** (`tools/librarian/`): a D-50 librarian as a web page, with preview in the emulator: <https://mwedmark.github.io/fm1-d50/banker/>.
 - `tools/bank_picker/`: an install page that builds the data region in the browser.
 - `tools/to_koa.py`: converts SysEx to a bank file for Roland's plugin.
 - `docs/vst-matching/`: method, results and the differences between the plugin and the EPROM.
