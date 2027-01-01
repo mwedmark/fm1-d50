@@ -1,0 +1,88 @@
+# OCT + and OCT - with keys held (issue #122), on the whole app in fm1-base's host simulator (host/plat_host.c has the script's commands):
+#   python3 tools/build.py ../fm1-d50/fm1base --host        (in fm1-base; with your own D-50 data)
+#   fm1base/build/host/d50_host tools/d50_host/octave.script OUTDIR
+# Key 7 is C4 (3C), key 19 C5 (48); the MIDI out is the keys' notes on TxCH.
+wait 1500
+
+# held over OCT +: released at once, on MIDI out and in the engine
+key 7 down 100
+wait 300
+expect_no_out USB 90 3C 00
+tap OCT+
+wait 50
+expect_out USB 90 3C 00
+out
+# the key up later ends nothing: key 7 is now C5's, and the C5 another key plays goes on
+key 7 up
+wait 50
+expect_no_out USB 90 48 00
+wait 9000
+peakreset
+wait 500
+expect peak_db_max -60
+
+# another key on the note that the released key would be now
+key 19 down 100
+wait 100
+tap OCT-
+wait 50
+expect_out USB 90 54 00
+out
+key 7 down 100
+wait 50
+key 19 up
+wait 300
+expect_no_out USB 90 3C 00
+expect_no_out USB 90 48 00
+peakreset
+wait 300
+expect peak_db_min -50
+key 7 up
+wait 50
+expect_out USB 90 3C 00
+out
+
+# a chord, all of it released
+key 0 down 100
+key 4 down 100
+key 7 down 100
+wait 200
+tap OCT-
+wait 50
+expect_out USB 90 35 00
+expect_out USB 90 39 00
+expect_out USB 90 3C 00
+key 0 up
+key 4 up
+key 7 up
+wait 50
+out
+
+# at the end of the range the octave does not move: nothing is released
+tap OCT-
+wait 50
+key 7 down 100
+wait 100
+tap OCT-
+wait 100
+expect_no_out USB 90 24 00
+key 7 up
+wait 50
+expect_out USB 90 24 00
+out
+
+# the hold pedal (CC 64): the note sounds on over OCT +, until the pedal comes up
+midi B0 40 7F
+key 7 down 100
+wait 100
+tap OCT+
+key 7 up
+wait 300
+peakreset
+wait 300
+expect peak_db_min -50
+midi B0 40 00
+wait 9000
+peakreset
+wait 500
+expect peak_db_max -60

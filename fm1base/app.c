@@ -1027,6 +1027,28 @@ static void note(uint32_t note, uint32_t vel)    /* main loop: the queue is the 
     }
     tx_note(note, vel);                          /* and on TxCH (#65), whatever Local is */
 }
+/* The note each key started (+ 1; 0: none), which its key-up ends whatever the octave is by then. An octave change ends the held keys'
+ * notes before it moves (#122): the key-up came for a note an octave away, and the one that sounded went on for ever. */
+static uint8_t key_note[NKEYS];
+static void key_down(uint32_t k, uint32_t n, uint32_t vel)
+{
+    key_note[k] = (uint8_t)(n + 1u);
+    note(n, vel);
+}
+static void key_up(uint32_t k)
+{
+    if (key_note[k])
+        note(key_note[k] - 1u, 0u);
+    key_note[k] = 0;
+}
+static void octave_step(int32_t by)
+{
+    uint32_t k;
+    for (k = 0; k < NKEYS; k++)
+        key_up(k);
+    set.octave = (int8_t)(set.octave + by);
+    set_dirty = 1;
+}
 
 /* The internal memory kept (#22, int_step above): by itself (the FM-1 Setup page's Store Auto, the default) once SysEx has been quiet
  * INT_QUIET_MS after its last write into it and no transfer of the Data Transfer page is under way, so a whole dump is saved once; or with
@@ -1145,9 +1167,9 @@ static void input(void)
     for (k = 0; k < NKEYS; k++) {                /* key 0 is F3 (MIDI 53) */
         uint32_t bit = 1u << k, n = (uint32_t)(53 + (int32_t)k + 12 * set.octave);
         if ((keys & bit) && !(ui.keys & bit))
-            note(n, touch_vel(k));               /* (1..127; the top row's through the LED probe, else 100) */
+            key_down(k, n, touch_vel(k));        /* (1..127; the top row's through the LED probe, else 100) */
         else if (!(keys & bit) && (ui.keys & bit))
-            note(n, 0u);
+            key_up(k);
     }
     {                                            /* the keys' pressure as the D-50's channel aftertouch: the hardest-pressed held key
                                                   * (lib/touch.h touch_pressure, 0 at rest; the top row has none). Sent when it moves. */
@@ -1170,11 +1192,9 @@ static void input(void)
         if (!(btn & bit) || (ui.btn & bit))
             continue;
         if (k == B_OCTDN && set.octave > -2) {
-            set.octave--;
-            set_dirty = 1;
+            octave_step(-1);
         } else if (k == B_OCTUP && set.octave < 2) {
-            set.octave++;
-            set_dirty = 1;
+            octave_step(1);
         } else if (k == B_ARP) {                 /* the D-50's CHASE button: Chase Play on or off (d50.h, issue #18) */
             uint32_t f = plat_lock(), on = !d50_chase_on();
             d50_cc(D50_CHASE_CC, on ? 127u : 0u);
