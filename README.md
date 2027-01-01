@@ -204,7 +204,8 @@ data file.
 
 - **Store Auto** (the default): the bank is saved by itself once SysEx has been quiet for 1.5 seconds after its last write into it (and no
   Data Transfer is under way), so a whole dump is saved once. Choosing another bank saves it first. The screen says SAVING, then SAVED and
-  Complete . on the LCD. Loading several banks after each other, wait for SAVED before choosing the next.
+  Complete . on the LCD. Several banks can be sent after each other, each with its bank select and program change before it: the FM-1 holds
+  the computer back while it saves.
 - **Store SAVE**: it is saved only when you press SAVE (the SAVE key lights while there is something to save). Choosing another bank first
   loses what was not saved.
 

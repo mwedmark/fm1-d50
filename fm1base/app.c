@@ -58,7 +58,7 @@ static int32_t stereo[PLAYER_FRAMES * 2];
 static int16_t left_in[RS_HISTORY + PLAYER_FRAMES], right_in[RS_HISTORY + PLAYER_FRAMES];
 static uint32_t position = (uint32_t)(RESAMPLE_TAPS / 2 - 1) << 24;
 static unsigned silent = RS_HISTORY;
-static volatile int32_t program_asked = -1;  /* a program change from MIDI, for the main loop (building a program takes a while) */
+#include "midi_order.h"                      /* a program change from MIDI, for the main loop (building a program takes a while) */
 static volatile int32_t bank_asked = -1;     /* CC0 (bank select): the bank the next program change picks (issue #7) */
 static volatile uint32_t midi_count;
 static volatile uint8_t xrun_forgive;            /* the flash was just busy (int_step, #22): the blocks it cost are not the CPU guard's */
@@ -145,7 +145,7 @@ static void midi_in(void)                    /* audio interrupt: the packets tha
         case 0x90u: if (play) d50_note_ch(part, d1, d2); break;
         case 0x80u: if (play) d50_note_ch(part, d1, 0); break;
         case 0xE0u: if (play) d50_bend_ch(part, d1 | d2 << 7); break;
-        case 0xC0u: if (control) program_asked = (int32_t)d1; break;
+        case 0xC0u: if (control) ord_program((int32_t)d1, bank_asked, plat_midi_in_t24()); break;
         case 0xB0u:
             if (d1 == 120u || d1 == 123u) {      /* all sound off, all notes off: ours, a panic on any channel it plays (the D-50 ignores 120 and,
                                                   * with omni on, 123) */
@@ -271,6 +271,7 @@ static volatile struct {                         /* the USB interrupt's (app_sys
 void app_sysex_byte(uint8_t b)                   /* every SysEx byte from USB, F0 and F7 too: USB interrupt (plat.h APP_SYSEX_BYTE) */
 {
     const uint32_t pos = sxisr.pos;
+    ord_byte(b, plat_ticks24());
     sxisr.bytes++;
     if (b == 0xF0u) {
         sxisr.f0++;
@@ -316,9 +317,17 @@ static void sxlog_frame(const uint8_t *p, uint32_t n)   /* every frame app_sysex
         }
     }
 }
+static void programs_asked(void);
 int app_sysex(const uint8_t *p, uint32_t n)
 {
     sxlog_frame(p, n);
+    if (n && p[0] == 0x41u) {                    /* (a program change that came before it first: midi_order.h) */
+        const uint32_t f = plat_lock();
+        midi_in();                               /* (one may wait for the audio interrupt yet) */
+        plat_unlock(f);
+        programs_asked();
+        ord_frame();
+    }
     if (d50_sysex(p, n))                         /* the D-50's own: DT1 and RQ1 (d50.h, issue #6); its answers go out in app_frame */
         return 1;
     if (n != 6u || p[0] != 0x7Du || p[1] != 'S' || p[2] != 'F' || p[3] != 2u)
@@ -1058,6 +1067,18 @@ static void program_step(int32_t to)         /* to: the patch over every bank, b
     d50_program(set.program);
     ui.redraw = 1;
 }
+static void programs_asked(void)             /* MIDI's program change, when it is its turn (midi_order.h) */
+{
+    ord_asked_t a;
+    const uint32_t f = plat_lock();
+    const int got = ord_next(&a);
+    plat_unlock(f);
+    if (!got)
+        return;
+    if (a.bank < 0 || a.bank >= (int32_t)(d50_banks() ? d50_banks() : 1u))
+        a.bank = set.bank;                       /* (a bank there is not: the current one) */
+    program_step(a.bank * (int32_t)d50_programs() + a.program % (int32_t)d50_programs());
+}
 
 static void input(void)
 {
@@ -1280,13 +1301,8 @@ static void input(void)
             app_say("PROG OUT", t);
         }
     }
-    if (program_asked >= 0) {
-        int32_t p = program_asked, b = bank_asked >= 0 ? bank_asked : (int32_t)set.bank;
-        program_asked = -1;
-        if (b >= (int32_t)(d50_banks() ? d50_banks() : 1u))
-            b = set.bank;                        /* (a bank there is not: the current one) */
-        program_step(b * (int32_t)d50_programs() + p % (int32_t)d50_programs());
-    }
+    ord_pass();
+    programs_asked();
     if (keys != ui.keys || btn != ui.btn)
         ui.redraw = 1;
     ui.keys = keys;
