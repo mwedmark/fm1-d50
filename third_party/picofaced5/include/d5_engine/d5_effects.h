@@ -473,8 +473,9 @@ struct ReverbSpec {
 };
 
 // fm1-d50: D5_REVERB_INT16 stores the delay lines as 16-bit words instead of floats, which halves the pool to 42 KB: Q15 (+-1.0; the largest
-// value over the factory bank's 64 patches is 0.23), rounded to the nearest. Against the float lines the output differs by 42..53 dB under the
-// wet signal (tools/d50_host/build_bank.ps1, eight factory patches); Q13 truncated was 26..35 dB, rounded 30..41. D5_REVERB_EXTERNAL_POOL takes
+// value over the factory bank's 64 patches is 0.23), truncated toward zero so that every tail ends (reverb_store, issue #117). Against the float
+// lines the wet part differs by 30..54 dB under itself, 41 in the median (16 factory patches, a two-note chord and its tail); rounded to the
+// nearest it was 36..59, 45 in the median, and a tail is about 1 dB lower a second after the release. D5_REVERB_EXTERNAL_POOL takes
 // the pool from the caller as two segments (Reverb::attach), for the FM-1's idle effect memory, which has the SDK's state words between them.
 #ifndef D5_REVERB_SCALE
 #define D5_REVERB_SCALE 32768.0f
@@ -483,7 +484,9 @@ struct ReverbSpec {
 using ReverbSample = int16_t;
 inline float reverb_load(ReverbSample s) { return static_cast<float>(s) * (1.0f / D5_REVERB_SCALE); }
 inline ReverbSample reverb_store(float v) {
-    const float x = v * D5_REVERB_SCALE + (v < 0.0f ? -0.5f : 0.5f);
+    // fm1-d50: truncated toward zero, not rounded: rounding let the comb loops hold a limit cycle at -74 dBFS for ever after a note
+    // (Box, a short burst: the VST silent after 0.5 s, this flat), which also kept the idle test below from ever stopping the reverb
+    const float x = v * D5_REVERB_SCALE;
     return static_cast<ReverbSample>(x > 32767.0f ? 32767 : (x < -32767.0f ? -32767 : static_cast<int>(x)));
 }
 #else
