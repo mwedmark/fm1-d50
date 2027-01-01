@@ -236,7 +236,7 @@ static const lcd_page_t lcd_pages[LCD_PAGES] = {
     {"MIDI Channel", "BasicCH$$$ Omni$$$ Ctrl$$$$$$ Local$$$", 4,
      {{0, 0, 15, 7, LCD_SHOW_NUM1}, {1, 0, 1, 15, LCD_SHOW_ONOFF}, {2, 0, 2, 23, LCD_SHOW_CONTROL}, {3, 0, 1, 35, LCD_SHOW_ONOFF}}, LCD_OWN_MIDI},
     /* the Data Transfer menu (lcd_transfer_screen below; app.c's page_edit takes K1 as the item): its own screen, no fields here */
-    {"Data Transfer", "", 1, {{0, 0, 3, 0, LCD_SHOW_NUM}}, LCD_OWN_PATCH},
+    {"Data Transfer", "", 1, {{0, 0, 5, 0, LCD_SHOW_NUM}}, LCD_OWN_PATCH},
     /* the FM-1's own settings, which a D-50 has not (issue #22; the words are ours): K1 Store, when the internal memory is kept in the flash,
      * Auto (by itself after a dump) or SAVE (with SAVE); K2 Voices, the polyphony cap (#8): each tone's voices at most, 1..16; K3 VCrv, the
      * keys' velocity curve (#93), -5..+5 */
@@ -300,10 +300,11 @@ static void lcd_page_screen(uint32_t page, char memory, uint32_t program, const 
 
 /* The Data Transfer menu (docs/D50-FIRMWARE.md, the table at 0x3822: the D-50 shows it on its Tran key; here an EDIT page, K1 the item, SAVE
  * as Enter): the items of the firmware's menu that go over MIDI, in the order of d50.h D50_XFER_*. state is d50.h's D50_XFER_*: a transfer
- * under way says what it waits for. The D-50's own text is not read from the firmware, so the words are ours. */
+ * under way says what it waits for. The D-50's own text is not read from the firmware, so the words are ours. After them two items a D-50 has
+ * not (issue #112): the bank chosen, and every bank, back to the data file's (app.c XFER_RESET, XFER_RESET_ALL). */
 static void lcd_transfer_screen(char memory, uint32_t program, uint32_t item, uint32_t state)
 {
-    static const char *const items[4] = {"Bulk Dump", "Bulk Load", "Bulk Dump.O", "Bulk Load.O"};
+    static const char *const items[XFER_ITEMS] = {"Bulk Dump", "Bulk Load", "Bulk Dump.O", "Bulk Load.O", "Reset Bank", "Reset All"};
     char t[4];
     lcd_clear();
     lcd_put(0, 0, "Data Transfer", 16);
@@ -312,7 +313,7 @@ static void lcd_transfer_screen(char memory, uint32_t program, uint32_t item, ui
     t[2] = (char)('1' + program / 8u % 8u);
     t[3] = (char)('1' + program % 8u);
     lcd_put(0, 36, t, 4);
-    lcd_put(1, 0, items[item < 4u ? item : 0u], 12);
+    lcd_put(1, 0, items[item < XFER_ITEMS ? item : 0u], 12);
     if (state == 1u)                                      /* D50_XFER_RUN */
         lcd_put(1, 14, item == 1u || item == 3u ? "Waiting for data" : "Sending ...", 20);
     else
