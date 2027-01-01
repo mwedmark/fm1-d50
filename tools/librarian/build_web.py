@@ -64,6 +64,14 @@ def png(size):
             + chunk(b"IDAT", raw) + chunk(b"IEND", b""))
 
 
+def check_emu(src):
+    """the librarian's bridge (fm1base/web/emu/app.js) in the emulator: one built before it runs, but the page cannot reach it, and a
+    click on a patch says that the emulator did not start"""
+    own = src / "app_own.js"
+    if own.exists() and 'd50: "state"' not in own.read_text(encoding="utf-8"):
+        die(f"the emulator in {src} is older than the librarian: build it again in fm1-base with tools/build.py ../fm1-d50/fm1base --web")
+
+
 def copy_emu(src, dst):
     if not (src / "index.html").exists() or not (src / "app.wasm").exists():
         die(f"no emulator in {src}: build it in fm1-base with tools/build.py ../fm1-d50/fm1base --web")
@@ -151,6 +159,7 @@ def main():
     ap.add_argument("--emu", type=Path, default=REPO / "fm1base" / "build" / "emu")
     ap.add_argument("--serve", type=int, nargs="?", const=8653, metavar="PORT")
     a = ap.parse_args()
+    check_emu(a.emu.resolve())
     build(a.emu.resolve())
     if a.serve:
         print(f"serving dist/ on http://127.0.0.1:{a.serve}/ (Ctrl-C stops)")
