@@ -8,6 +8,12 @@
 #define APP_SPLASH_RGB RGB(40, 90, 200)
 #define APP_BLOCK 128u                   /* frames per audio block: 2.9 ms at 44.1 kHz */
 #define APP_TOUCH                        /* velocity from the keys (lib/touch.h; fm1.toml input_hz = 10000, as it was measured at) */
+/* The USB recording at full level, MASTER for the speaker and headphones only (app_init: plat_usb_audio_full). The engine leaves room
+ * for sixteen voices, so one note peaks around -20 dBFS: the render carries APP_USB_BOOST (in sixteenths: x1.75, +4.9 dB) on top,
+ * set on hardware against the Roland VST at velocity 127: about its level on single notes, and a 4-note chord keeps headroom.
+ * MASTER's gain is divided by the same, so the speaker and headphones get exactly what they got before */
+#define APP_USB_BOOST 28u                /* Q4: 28/16 = x1.75 */
+#define APP_GAIN(m) ((m) * (m) * 16u / (4096u * APP_USB_BOOST))
 
 /* the store: the settings (octave, bank, program) and the panel's calibration (the platform's). The data area holds the D-50's data from
  * data_lo (fm1.toml) up to 0xDE000, so the panel's two sectors are 0xDE000 and 0xDF000; nothing may sit in 0xE0000..0xFBFFF */

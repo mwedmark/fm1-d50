@@ -56,6 +56,32 @@ struct PcmSampleRef {
 // high, the bass and piano loops one to two octaves high.
 inline constexpr float kPcmPitchRefHz = 32000.0f / 128.0f;
 
+// fm1-d50: PCM partials sit 2.4 dB under full-scale words against the synth partials. Roland's D-50 VST, one PCM partial in
+// structure 3 against a square at note 48 (both through the same tone path): waves 1..100 at note 60 read 1.3..2.6 dB louder
+// here, median 2.35 (one-shots and loops alike, notes 36 and 84 within 0.8 dB of it).
+#ifndef D5_PCM_GAIN
+#define D5_PCM_GAIN 0.759f
+#endif
+inline constexpr float kPcmScale = D5_PCM_GAIN / 32768.0f;
+
+// fm1-d50: Roland's D-50 VST plays its PCM waves brighter at the top than this engine through the FM-1's 32 -> 44.1 kHz
+// resampler: every wave and note the same, B - A -0.4 / -1.4 / -2.4 / -1.6 dB at 11 / 12 / 13.5 / 14.5 kHz (waves 76, 87, 92,
+// 94, 96; notes 36..84 and coarse -2..+2 octaves alike, so not the interpolation, which would follow the rate). The synth
+// partials do not show it (saw, square note 36: within 0.8 dB to 14 kHz). A peak at 13.6 kHz, Q 0.95, +2.57 dB fits the
+// difference within 0.3 dB from 0 to 15 kHz.
+#ifndef D5_PCM_HF
+#define D5_PCM_HF 1
+#endif
+#ifndef D5_PCM_HF_HZ
+#define D5_PCM_HF_HZ 13600.0f
+#endif
+#ifndef D5_PCM_HF_Q
+#define D5_PCM_HF_Q 0.95f
+#endif
+#ifndef D5_PCM_HF_DB
+#define D5_PCM_HF_DB 2.57f
+#endif
+
 class PcmVoice {
 public:
     void note_on(const PcmSampleRef& s, float note, float velocity,
@@ -70,8 +96,27 @@ public:
         rate_ = f / kPcmPitchRefHz;
         rate_ *= sample_rate > 0.0f ? (32000.0f / sample_rate) : 1.0f;
         rate_ *= detune;
+        // fm1-d50: the chip's address step has 8 fractional bits and comes out of its pitch table 4.5 cents under the exact
+        // rate. Roland's D-50 VST, PCM wave 61 at notes 24..96 against this engine: +4..6 cents at the top, +12 at note 48 and
+        // up to +27 at notes 24..38 in a pattern that repeats by octave below note 48; the truncation of rate x 2^-4.5/1200 to
+        // 1/256 predicts every note within 0.55 cents on average.
+        {
+            // F# and A sit a little higher in its table (notes 54 / 66 / 78 one step over, 81 one step): 3.8 and 4.0 cents
+            static constexpr float kTrim[12] = {0.997404f, 0.997404f, 0.997404f, 0.997404f, 0.997404f, 0.997404f,
+                                                0.997808f, 0.997404f, 0.997404f, 0.997692f, 0.997404f, 0.997404f};
+            int k = static_cast<int>(note + 0.5f) % 12;
+            rate_ *= kTrim[k < 0 ? k + 12 : k];
+        }
+        {
+            const int q = static_cast<int>(rate_ * 256.0f);
+            rate_ = static_cast<float>(q < 1 ? 1 : q) * (1.0f / 256.0f);
+        }
         sr_ = sample_rate;
         env_.start(env, sample_rate);
+#if D5_PCM_HF
+        hf_set(sample_rate);
+        hz1_ = hz2_ = 0.0f;
+#endif
     }
 
     void note_off() { env_.release(); }
@@ -106,8 +151,8 @@ public:
             // of the signal on VIOLlp, and exactly nothing on Noise, whose last
             // word happens to equal its first.
             const uint32_t j = (index + 1 < length) ? index + 1 : (looped ? 0u : index);
-            const float a = data[index] * (1.0f / 32768.0f);
-            const float b = data[j] * (1.0f / 32768.0f);
+            const float a = data[index] * kPcmScale;
+            const float b = data[j] * kPcmScale;
             const float sample = a + (b - a) * frac;
 
             // Position is an exact word index plus a float fraction, not a double (the Cortex-M33 has no double unit): the integer
@@ -131,11 +176,38 @@ public:
             if (env_.finished()) active = false;
             out[k] = sample * amp * gain * amp_m;
         }
+#if D5_PCM_HF
+        if (active || hz1_ != 0.0f || hz2_ != 0.0f) {
+            const float b0 = hb0_, b1 = hb1_, b2 = hb2_, a1 = ha1_, a2 = ha2_;
+            float z1 = hz1_, z2 = hz2_;
+            for (int k = 0; k < m; ++k) {
+                const float x = out[k], y = b0 * x + z1;
+                z1 = b1 * x - a1 * y + z2;
+                z2 = b2 * x - a2 * y;
+                out[k] = y;
+            }
+            // a finished partial's filter rings down to exact zero (denormals cost cycles on some cores), then is skipped
+            if (!active && (z1 < 0.0f ? -z1 : z1) + (z2 < 0.0f ? -z2 : z2) < 1.0e-9f) z1 = z2 = 0.0f;
+            hz1_ = z1; hz2_ = z2;
+        }
+#endif
         index_ = index; frac_ = frac; active_ = active;
         pitch_io = pitch; amp_io = amp_m;
     }
 
 private:
+#if D5_PCM_HF
+    // A peak over the top octave, after the interpolation and the envelope: the RBJ peaking biquad at the output rate.
+    void hf_set(float sr) {
+        const float A = std::pow(10.0f, D5_PCM_HF_DB / 40.0f);
+        const float w = 2.0f * 3.14159265f * D5_PCM_HF_HZ / sr;
+        const float cs = std::cos(w), al = std::sin(w) / (2.0f * D5_PCM_HF_Q);
+        const float a0 = 1.0f + al / A;
+        hb0_ = (1.0f + al * A) / a0; hb1_ = -2.0f * cs / a0; hb2_ = (1.0f - al * A) / a0;
+        ha1_ = hb1_; ha2_ = (1.0f - al / A) / a0;
+    }
+    float hb0_ = 1.0f, hb1_ = 0.0f, hb2_ = 0.0f, ha1_ = 0.0f, ha2_ = 0.0f, hz1_ = 0.0f, hz2_ = 0.0f;
+#endif
     PcmSampleRef s_{};
     TvaEnv env_{};
     uint32_t index_ = 0;

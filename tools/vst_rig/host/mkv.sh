@@ -1,0 +1,2 @@
+# mkv.sh "-DFLAG ..." NAME: build host/NAME.js with extra defines
+cd "$(dirname "$0")/../../.." && H=roms/abrig/host && em++ -std=c++17 -O2 -fno-exceptions -fno-rtti -nostdinc++ -DD5_REVERB_INT16 -DD5_REVERB_EXTERNAL_POOL -DFM1_BASE=1 $1 -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1 -Id50 -Id50/cxx -Ithird_party/picofaced5/include -Iroms/gen $H/render.cpp -o $H/$2.js > $H/build_$2.log 2>&1 && echo BUILD $2 OK || tail -5 $H/build_$2.log

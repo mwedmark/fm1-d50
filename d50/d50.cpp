@@ -37,6 +37,7 @@ volatile uint32_t d50_prof_t[8];                 // the last time at each mark (
 volatile uint32_t d50_prof_sum[9];               // 0 parts, 1 lists, 2 CPU0's voices, 3 the wait for CPU1, 4 the effects and mix, 5 CPU1's job,
                                                  // 6 the LFO steps (part of 1), 7 all of d50_render, 8 app.c's resampling
 volatile unsigned d50_prof_skip;
+volatile uint32_t d50_prof_max[2];               // the longest d50_render, and the longest of its MIDI events, since the last read (ticks)
 }
 #ifdef PLAT_HOST                                  // (the host simulator has no TIMER4: a word that stays 0)
 static volatile uint32_t d50_t4_host;
@@ -69,8 +70,16 @@ static inline __attribute__((always_inline)) void d50_mark(int k)
 #define D5_MAX_BLOCK 96
 #define D5_FX_LAG 96
 #endif
+// HALL (d50/hall.h): Dragonfly Hall as reverb type 33 (byte 30 = 32, d5_effects.h kReverbAltType), after the D-50's 32, in the reverb's
+// own pool (16-bit words, the caller's)
+#if defined(D5_REVERB_INT16) && defined(D5_REVERB_EXTERNAL_POOL) && !defined(D50_NO_HALL)
+#define D5_REVERB_ALT 1
+#endif
 #include "d5_engine/d5_patch.h"
 #include "d5_engine/d5_patch_map.h"
+#ifdef D5_REVERB_ALT
+#include "hall.h"
+#endif
 
 // No libc++ here: placement new by hand. The engine is constructed in d50_bind_flash, not by a static constructor.
 inline void *operator new(decltype(sizeof 0), void *where) noexcept { return where; }
@@ -126,6 +135,19 @@ unsigned guard_hold, guard_calm;
 int guard_cap = 16;
 // The player's polyphony cap (issue #8, d50_voices: the FM-1 Setup page): each tone's voices at most, 1..16; the guard's cap never above it
 volatile int voice_max = 16;                     // (written by the task, at once: an engine started after it begins with it)
+// The voice budget (XCHORD's chord changes clicked): d50_render's time is kept for each number of voices sounding (vb_t, from the
+// block's start to its end less its MIDI events, smoothed); from the two counts furthest apart that have one, the time a voice takes
+// (vb_per); and from the time the voices sounding now take, each tone's cap (budget_cap) that keeps them to what fits 80 % of the block.
+// A new chord then takes the released chord's slots, their tails cut as on the D-50, instead of sounding on top of tails still ringing:
+// on a dual patch a six-note chord is 12 voices at 77 % of the block, and each change of it ran up to 16 for some 20 ms, about 7 blocks
+// missed (a click) at every change. Down at once, a voice up after a quarter of a second with room for it; a new program measures
+// again. No clock (the host): no budget.
+int budget_cap = 16;
+uint32_t vb_t[17];                               // (TIMER4 ticks; 0: none measured)
+uint32_t vb_per;                                 // a voice's time (ticks; 0: not known yet). Kept over a program change until measured again
+unsigned vb_room;
+constexpr unsigned kStartsPerBlock = 4;          // note-ons a block at most; the rest wait for the next (3 ms), as the D-50 took them over
+                                                 // MIDI one at a time: a dual patch's note-on starts two voices, ~60 us on the FM-1
 
 enum : unsigned { kEvNote = 1, kEvBend = 2, kEvPanic = 3, kEvCc = 4, kEvPressure = 5, kEvTune = 6, kEvTranspose = 7, kEvMode = 8, kEvSep = 9,
                   kEvRpnReset = 10, kEvSensing = 11, kEvVoices = 12, kQueue = 64 };
@@ -180,6 +202,8 @@ void chase_clear();
 
 alignas(8) unsigned char patch_memory[sizeof(d5::Patch)] D50_POOL;
 d5::Patch *patch;
+volatile uint32_t delay_sync_cms;                // the delay types' echo, hundredths of a ms (0: the type's own)
+uint32_t delay_sync_done = 0xFFFFFFFFU;          // the value the reverb has (another one: set_reverb_sync); a new engine takes it again
 const int16_t *pcm;
 volatile unsigned ready;
 
@@ -212,7 +236,34 @@ void attach_reverb()
 {
     reverb_attached = true;
     patch->attach_reverb(reverb_lines, static_cast<int>(kFxState / 2U), reverb_lines + kFxState / 2U, static_cast<int>((kFxUnit - 4U) / 2U));
+#ifdef D5_REVERB_ALT
+    d5hall::hall.attach(reverb_lines, static_cast<int>(sizeof reverb_lines / sizeof reverb_lines[0]));   // (the two segments are one array)
+#endif
 }
+
+#ifdef D5_REVERB_ALT
+// The HALL settings (d50.h d50_hall): app.c's bytes, taken by the audio interrupt (d50_render) when the serial moves. Byte 0 (the old
+// global switch) is ignored: a patch plays the hall when its reverb type is 33. A new Size, while the patch's type is the hall's,
+// reconfigures the patch's reverb: that empties the lines, the D-50's or the hall's, which share the memory.
+volatile uint8_t hall_req[8];
+volatile uint32_t hall_serial;
+uint32_t hall_done;
+void hall_apply()
+{
+    d5hall::Params p;
+    p.size = hall_req[1];
+    p.decay = hall_req[2];
+    p.pre = hall_req[3];
+    p.tone = hall_req[4];
+    p.early = hall_req[5];
+    p.diffuse = hall_req[6];
+    p.mod = hall_req[7];
+    const bool was = d5::reverb_alt, on = reverb_attached;   // (the hall has its lines)
+    const bool moved = d5hall::hall.set(p);
+    d5::reverb_alt = on;
+    if (patch->reverb_type() == d5::kReverbAltType && (was != on || (on && moved))) patch->set_reverb_type(patch->reverb_type());
+}
+#endif
 
 void push(uint32_t event)
 {
@@ -243,12 +294,20 @@ bool spec_live[2];
 // Chase Play's patch parameters (the patch block's bytes 34..36: mode 0 U-L, 1 U-L-L, 2 U-L-U; level 0..100; time 0..100), with the spec
 struct ChaseSpec { uint8_t mode, level, time; } chase_spec[2];
 bool temp_dirty;                                 // DT1 changed the temporary area since its spec was built (main loop)
+unsigned force_sep;                              // d50_separate: every patch played as SEP, the Upper on this channel (1..16); 0 as the patch has it
 bool program_dirty;                              // DT1 or DAT wrote the current patch's place in the bank: it is taken again (#86)
 
 void build_spec(bool live)
 {
     const unsigned slot = (spec_serial + 1U) & 1U;
     new (spec_memory[slot]) d5::PatchSpec(d5::patch_from_bytes(temp_patch, pcm));   // (trivially destructible: nothing to end first)
+    if (force_sep) {                             // (d50_separate: the patch's key mode as SEP, SEP-S for a solo one; SepCH the FM-1's)
+        d5::PatchSpec &f = *reinterpret_cast<d5::PatchSpec *>(spec_memory[slot]);
+        f.key_mode = d5::KeyMode::kSplit;
+        f.separate = true;
+        f.solo_upper = f.solo_lower = false;
+        f.sep_channel = static_cast<int>(force_sep);
+    }
     patch_name(temp_patch, names[slot]);
     spec_live[slot] = live;
     chase_spec[slot] = ChaseSpec{temp_patch[6 * 64 + 34], temp_patch[6 * 64 + 35], temp_patch[6 * 64 + 36]};
@@ -345,6 +404,10 @@ extern "C" int d50_bind_flash(void)
     if (!bank_patches) return 0;                 // samples without a bank: nothing to play (the image has no room for built-in presets)
     if (program_now >= d50_programs()) program_now = 0;
     patch = new (patch_memory) d5::Patch();
+    delay_sync_done = 0xFFFFFFFFU;               // (the new engine's reverb takes the Delay sync again: d50_render)
+#ifdef D5_REVERB_ALT
+    hall_done = hall_serial - 1U;                 // (and the HALL settings)
+#endif
 #if FM1B_SPLIT
     split.begin = &split_begin;
     split.wait = &split_wait;
@@ -376,6 +439,13 @@ extern "C" void d50_bend(unsigned value) { d50_bend_ch(0, value); }
 extern "C" void d50_sep(unsigned status, unsigned d1, unsigned d2)
 {
     push(kEvSep << 24 | (status >> 4 & 15U) << 16 | (d1 & 127U) << 8 | (d2 & 127U));
+}
+extern "C" void d50_separate(unsigned upper)
+{
+    if (upper > 16U) upper = 0U;
+    if (upper == force_sep) return;
+    force_sep = upper;
+    temp_dirty = true;                           // (the spec again: d50_edit_poll)
 }
 extern "C" unsigned d50_sep_channel(void) { return ready && patch ? static_cast<unsigned>(patch->sep_channel()) : 0U; }
 extern "C" void d50_mode(unsigned mode, unsigned channels)
@@ -500,6 +570,9 @@ void after_configure()
     ctl.bend_range = -1;
     guard_cap = voice_max;                       // (the CPU guard's cap was the last patch's)
     guard_hold = guard_calm = 0;
+    budget_cap = 16;                             // (and the budget's: the new patch's voices take their own time)
+    for (unsigned i = 0; i < 17U; ++i) vb_t[i] = 0;
+    vb_room = 0;
     patch->cap_voices(voice_max);
     ctl.porta_switch = s.upper.voice.porta_switch;
     ctl.porta_time = s.upper.voice.porta_time;
@@ -730,6 +803,7 @@ ChaseNote chase_notes[kChaseNotes];
 uint32_t chase_clock;                            // samples rendered
 
 const ChaseSpec &chase_now() { return chase_spec[spec_done & 1U]; }
+volatile uint32_t chase_sync;                    // d50_sync: the step in samples from the tempo, 0 the patch's Chase Time
 bool chase_applies()
 {
     if (!ctl.chase) return false;
@@ -738,6 +812,8 @@ bool chase_applies()
 }
 uint32_t chase_interval()
 {
+    const uint32_t synced = chase_sync;
+    if (synced) return synced;
     const unsigned t = chase_now().time > 100 ? 100U : chase_now().time;
     const float ticks = 1024.0f / static_cast<float>(104U - t);
     return static_cast<uint32_t>(ticks * kChaseTick * static_cast<float>(D50_RATE)) + 1U;
@@ -896,6 +972,18 @@ uint8_t value_at(uint32_t a)
     const uint32_t i = a - kReverbAt;
     return static_cast<uint8_t>((i & 1U) ? reverb_data[i / 2U] >> 4 : reverb_data[i / 2U] & 15U);
 }
+// the byte at an address as it goes out (an RQ1's or RQD's answer, Bulk Dump.O): a patch's reverb type 33 (Dragonfly Hall, the FM-1's
+// own: d5_effects.h kReverbAltType) is a value a real D-50 does not take, so it goes as type 3, Large Hall, the nearest D-50 hall. The
+// FM-1's own memory keeps 33; only the dump says 3.
+uint8_t value_out(uint32_t a)
+{
+    const uint8_t v = value_at(a);
+#ifdef D5_REVERB_ALT
+    const uint32_t at = a < D50_PATCH_BYTES ? a : a >= kInternal && !in_reverb(a) ? (a - kInternal) % D50_PATCH_BYTES : 0U;
+    if (at == 6U * 64U + 30U && v == static_cast<uint8_t>(d5::kReverbAltType)) return static_cast<uint8_t>(d5::kReverbAltRow);
+#endif
+    return v;
+}
 // the end of the area an address is in (the temporary area, or the internal memory: the bank, with the reverb data after a whole one)
 uint32_t end_of(uint32_t a)
 {
@@ -921,10 +1009,14 @@ constexpr uint8_t kCommonMax[64] = {
 constexpr uint8_t kPatchMax[64] = {
     63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 8, 60, 2, 2, 48, 48, 100, 100, 12, 24, 100, 3, 31, 100,
     100, 100, 2, 100, 100, 16, 16};
+static_assert(kPatchMax[30] == 31, "the patch block's reverb type");
 // the maximum of a byte of the temporary area (its 7 blocks: the upper's partial 1, partial 2, common, the lower's, the patch block)
 uint8_t temp_max(uint32_t a)
 {
     const uint32_t block = a / 64U, i = a % 64U;
+#ifdef D5_REVERB_ALT
+    if (block == 6U && i == 30U) return static_cast<uint8_t>(d5::kReverbAltType);   // the FM-1's 33rd reverb type, Dragonfly Hall
+#endif
     return block == 6U ? kPatchMax[i] : block % 3U == 2U ? kCommonMax[i] : kPartialMax[i];
 }
 // a DT1's or DAT's data bytes into the areas (nothing where nothing is; in the temporary area, nothing above the byte's maximum)
@@ -1154,7 +1246,7 @@ extern "C" unsigned d50_sysex_reply(uint8_t *frame)
     frame[5] = static_cast<uint8_t>(reply.at >> 14 & 127U);
     frame[6] = static_cast<uint8_t>(reply.at >> 7 & 127U);
     frame[7] = static_cast<uint8_t>(reply.at & 127U);
-    for (unsigned i = 0; i < len; ++i) frame[8 + i] = value_at(reply.at + i);
+    for (unsigned i = 0; i < len; ++i) frame[8 + i] = value_out(reply.at + i);
     frame[8 + len] = roland_sum(frame + 5, 3U + len);
     frame[9 + len] = 0xF7;
     if (reply.cmd == kDat) {                      // the next only after the ACK (kAck moves on, kErr sends this one again)
@@ -1291,8 +1383,58 @@ extern "C" const char *d50_program_name(unsigned program)
 extern "C" const uint8_t *d50_patch_bytes(void) { return ready ? temp_patch : nullptr; }
 extern "C" unsigned d50_voices_sounding(void) { return sounding; }
 extern "C" unsigned d50_reverb(void) { return reverb_attached; }
-extern "C" unsigned d50_voice_limit(void) { return static_cast<unsigned>(guard_cap); }
+extern "C" void d50_hall(const uint8_t *v)
+{
+#ifdef D5_REVERB_ALT
+    for (unsigned i = 0; i < 8U; ++i) hall_req[i] = v[i];
+    hall_serial = hall_serial + 1U;
+#else
+    (void)v;
+#endif
+}
+extern "C" unsigned d50_hall_words(void)
+{
+#ifdef D5_REVERB_ALT
+    return static_cast<unsigned>(d5hall::hall.words_used());
+#else
+    return 0U;
+#endif
+}
+static volatile bool output_mixed = true;         // d50_output_mixed: the FM-1's Output setting, MIXED until app.c says otherwise
+extern "C" void d50_output_mixed(unsigned on) { output_mixed = on != 0; }
+extern "C" unsigned d50_voice_limit(void) { return static_cast<unsigned>(guard_cap < budget_cap ? guard_cap : budget_cap); }
 extern "C" unsigned d50_split_share(void) { return static_cast<unsigned>(split.share16); }
+
+void apply_cap() { patch->cap_voices(guard_cap < budget_cap ? guard_cap : budget_cap); }
+// The voice budget (above): a block's time with voices sounding, in ticks for frames frames at 32 kHz
+void voice_budget(uint32_t ticks, unsigned frames, unsigned voices)
+{
+    if (!ticks || !frames || voices > 16U) return;
+    vb_t[voices] = vb_t[voices] ? vb_t[voices] - vb_t[voices] / 8U + ticks / 8U : ticks;
+    if (voices == 0U) return;
+    unsigned lo = 0, hi = 0;                     // the fewest and the most voices measured (0: none yet)
+    for (unsigned v = 1; v <= 16U; ++v)
+        if (vb_t[v]) { if (!lo) lo = v; hi = v; }
+    if (hi >= lo + 3U && vb_t[hi] > vb_t[lo]) vb_per = (vb_t[hi] - vb_t[lo]) / (hi - lo);
+    if (!vb_per) return;                         // (none yet: the counts too close together to tell a voice's time)
+    // from what the voices sounding now take: as many more as fit, or as many fewer as it takes
+    const uint32_t now = vb_t[voices], target = frames * 750U * 80U / 100U;   // (TIMER4 24 MHz: 750 a frame)
+    unsigned total;
+    if (now <= target) total = voices + (target - now) / vb_per;
+    else total = (now - target) / vb_per >= voices ? 0U : voices - (now - target + vb_per - 1U) / vb_per;
+    const bool whole = spec_at(spec_done & 1U).key_mode == d5::KeyMode::kWhole;
+    int cap = static_cast<int>(whole ? total : total / 2U);
+    cap = cap < 3 ? 3 : cap > 16 ? 16 : cap;
+    if (cap < budget_cap) {
+        budget_cap = cap;
+        vb_room = 0;
+        apply_cap();
+    } else if (cap > budget_cap) {
+        if (++vb_room >= 86U) { ++budget_cap; vb_room = 0; apply_cap(); }
+    } else {
+        vb_room = 0;
+    }
+}
 
 extern "C" void d50_guard(unsigned percent)
 {
@@ -1304,11 +1446,11 @@ extern "C" void d50_guard(unsigned percent)
         if (percent > 93U && patch->shed_held_voice()) {
             const int tone_max = spec_at(spec_done & 1U).key_mode == d5::KeyMode::kWhole ? 16 : 8;
             if (guard_cap > tone_max) guard_cap = tone_max;
-            if (guard_cap > 4) patch->cap_voices(--guard_cap);
+            if (guard_cap > 4) { --guard_cap; apply_cap(); }
             guard_hold = 8;
         }
     } else if (percent < 60U && guard_cap < voice_max) {
-        if (++guard_calm >= 86U) { patch->cap_voices(++guard_cap); guard_calm = 0; }
+        if (++guard_calm >= 86U) { ++guard_cap; apply_cap(); guard_calm = 0; }
     } else {
         guard_calm = 0;
     }
@@ -1329,12 +1471,31 @@ extern "C" void d50_program(unsigned program)
     build_program(program);
 }
 
+// The CLOCK page's syncs (d50.h d50_sync): the main loop's values, taken by the audio interrupt
+extern "C" void d50_sync(unsigned chase_samples, unsigned delay_cms)
+{
+    const uint32_t lo = D50_RATE / 32U, hi = D50_RATE * 41U / 10U;   // (32 ms .. 4.1 s, the patch's slowest Chase Time)
+    chase_sync = chase_samples == 0U ? 0U : chase_samples < lo ? lo : chase_samples > hi ? hi : chase_samples;
+    delay_sync_cms = delay_cms;
+}
+
 extern "C" void d50_render(int32_t *out, unsigned n)
 {
     if (!ready) return;
+    if (delay_sync_cms != delay_sync_done) {
+        delay_sync_done = delay_sync_cms;
+        patch->set_reverb_sync(static_cast<float>(delay_sync_done) * 0.01f);
+    }
+#ifdef D5_REVERB_ALT
+    if (hall_serial != hall_done) {
+        hall_done = hall_serial;
+        hall_apply();
+    }
+#endif
 #if FM1_D50_PROF
     const uint32_t render_t0 = D50_T4;
 #endif
+    const uint32_t budget_t0 = plat_ticks24();
     if (spec_done != spec_serial) {               // a new program: configure stops what sounds
         const unsigned serial = spec_serial;
         if (spec_live[serial & 1U]) {             // a SysEx edit of the temporary area: what sounds goes on (Patch::reconfigure)
@@ -1348,8 +1509,14 @@ extern "C" void d50_render(int32_t *out, unsigned n)
             after_configure();
         }
     }
+#if FM1_D50_PROF
+    const uint32_t events_t0 = D50_T4;
+#endif
+    const uint32_t budget_t1 = plat_ticks24();
+    unsigned starts = 0;
     while (queue_tail != queue_head) {
         const uint32_t e = queue[queue_tail];
+        if (e >> 24 == kEvNote && (e & 127U) != 0U && ++starts > kStartsPerBlock) break;   // (the next block's: kStartsPerBlock)
         queue_tail = (queue_tail + 1U) % kQueue;
         switch (e >> 24) {
         case kEvNote: {
@@ -1383,7 +1550,7 @@ extern "C" void d50_render(int32_t *out, unsigned n)
         case kEvVoices:                          // (voices over a lower cap sound on to their release: Tone::set_voice_limit)
             guard_cap = voice_max;
             guard_calm = 0;
-            if (patch) patch->cap_voices(guard_cap);
+            if (patch) apply_cap();
             break;
         case kEvSensing: sensing_lost(); break;
         case kEvRpnReset:                        // (0x5BEC, 0x4F89: the RPN null, Fine Tuning's bytes not received; #66)
@@ -1420,10 +1587,17 @@ extern "C" void d50_render(int32_t *out, unsigned n)
             break;
         }
     }
+#if FM1_D50_PROF
+    if (D50_T4 - events_t0 > d50_prof_max[1]) d50_prof_max[1] = D50_T4 - events_t0;
+#endif
+    const uint32_t budget_events = plat_ticks24() - budget_t1;
     if (mono.parts) mono_bends();                // (a new lower note's bend: mono_bends)
     chase_service();                             // Chase Play's repeats that are due (to the block: 3 ms)
     // A block at a time, a share of the sounding voices on CPU1 (Patch::render_block; FM1B_SPLIT, split_begin)
     static float left[kBlock], right[kBlock];
+    // Output MIXED (d50_output_mixed): output modes 2..4 put the Upper on the right and the Lower on the left; mixed, both tones sound
+    // on both outputs in stereo at mode 1's level, each keeping its chorus width, with the mode's reverb send (Patch::set_output_mixed).
+    patch->set_output_mixed(output_mixed);
     for (unsigned s = 0; s < n;) {
         const unsigned m = n - s > kBlock ? kBlock : n - s;
         patch->render_block(left, right, static_cast<int>(m), &split);
@@ -1435,7 +1609,9 @@ extern "C" void d50_render(int32_t *out, unsigned n)
     }
     chase_clock += n;
     sounding = static_cast<unsigned>(patch->voices_sounding());
+    voice_budget(plat_ticks24() - budget_t0 - budget_events, n, sounding);
 #if FM1_D50_PROF
     d50_prof_sum[7] += D50_T4 - render_t0;
+    if (D50_T4 - render_t0 > d50_prof_max[0]) d50_prof_max[0] = D50_T4 - render_t0;
 #endif
 }
