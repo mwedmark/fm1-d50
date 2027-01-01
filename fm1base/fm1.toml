@@ -24,6 +24,7 @@ cpu2 = true
 cpu2_fallback = true
 # the key scan's rate: lib/touch's velocity (app.h APP_TOUCH) was measured at 10 kHz (each key read every 2.2 ms)
 input_hz = 10000
+midi_stamp = true                # when a program change landed: its order with the SysEx around it (midi_order.h)
 # the CPU at 396 MHz, JieLi's top (fm1-base FM1B_CPU_396), after the boot guard's choice: two hung starts fall back to 360. The heaviest
 # factory patches need it for 16 voices (issue #13)
 cpu_clock = 396

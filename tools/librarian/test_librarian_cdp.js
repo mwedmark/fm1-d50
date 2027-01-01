@@ -1,7 +1,7 @@
 // Drives the built librarian (tools/librarian/dist/, build_web.py) in headless Chrome, served by a small static server of its own on
 // 127.0.0.1:8652, against a simulated FM-1: a fake Web MIDI port that answers D-50 RQ1s, takes DT1s, bank select and program change,
-// and plays the device's side of fm1-base's resource-region write (handshake, RES_REQ, read requests, the OK / FAIL report;
-// device/res.c), applying the region's banks. The bank folder is roms/banks copied into the browser's private file system (a real
+// keeps every bank written by SysEx as the firmware does (before the region's: #112), and plays the device's side of fm1-base's
+// resource-region write (handshake, RES_REQ, read requests, the OK / FAIL report; device/res.c), applying the region's banks. The bank folder is roms/banks copied into the browser's private file system (a real
 // directory handle, returned by a stand-in showDirectoryPicker), then a few banks through <input webkitdirectory>.
 // Checks: the folder read (index.json) and reopened after a reload, the D-50 data picked, connect, read, drag and drop, the write
 // (bank I by DT1, banks 2..9 by the region protocol, read back matching), the FM-1 playing (refused), backup into the folder and
@@ -11,7 +11,7 @@
 const fs = require('fs'), path = require('path'), os = require('os'), http = require('http');
 const { spawn, execFileSync } = require('child_process');
 const B = require('../bank_picker/d50banks.js');
-const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const PORT = 8652, CDP = 9336;
 const URL0 = `http://127.0.0.1:${PORT}/`;
 const DIST = path.resolve(__dirname, 'dist');
@@ -50,7 +50,7 @@ const server = http.createServer((req, res) => {
 // the fake FM-1, run in the page before its scripts
 const FAKE = `(() => {
   const BANK = 28672;
-  const st = window.__fm1 = { banks: [], cur: 0, asked: 0, dev: 3, dt1: 0, region: null, reads: 0, playing: false, resCode: null, hs: 0 };
+  const st = window.__fm1 = { banks: [], cur: 0, asked: 0, dev: 3, dt1: 0, region: null, reads: 0, playing: false, resCode: null, hs: 0, kept: new Set() };
   const listeners = [];
   const reply = (bytes) => setTimeout(() => listeners.forEach((f) => f({ data: Uint8Array.from(bytes) })), 1);
   const sum7 = (a) => (128 - (a.reduce((s, x) => s + x, 0) & 127)) & 127;
@@ -67,7 +67,7 @@ const FAKE = `(() => {
   let res = null;
   async function apply(buf) {                  // the region's banks become banks 2..N (bank I is the internal memory)
     const p = D50B.parseFmd5(buf), banks = [st.banks[0]];
-    for (let k = 1; k < p.banks.length; k++) banks.push(await D50B.inflateRaw(p.banks[k].deflated));
+    for (let k = 1; k < p.banks.length; k++) banks.push(st.kept.has(k) && st.banks[k] ? st.banks[k] : await D50B.inflateRaw(p.banks[k].deflated));
     st.banks = banks;
   }
   function frameIn(m) {
@@ -107,7 +107,7 @@ const FAKE = `(() => {
         }
       } else if (m[4] === 0x12) {
         const data = m.slice(8, -2);
-        if (at >= 0x8000) st.banks[st.cur].set(data, at - 0x8000); else temp.set(data, at);
+        if (at >= 0x8000) { st.banks[st.cur].set(data, at - 0x8000); st.kept.add(st.cur); } else temp.set(data, at);
         st.dt1++;
       }
     }
@@ -208,7 +208,7 @@ const FAKE = `(() => {
     check(await ev(`(async () => { const p = D50B.parseFmd5(__fm1.region); const b2 = await D50B.inflateRaw(p.banks[1].deflated);
       const lib = D50B.readBank(new Uint8Array(await (await fetch('/__t/banks/' + ${JSON.stringify(files[3])}.split('/').map(encodeURIComponent).join('/'))).arrayBuffer())).raw;
       return p.banks.length === 3 && b2.length === lib.length && b2.every((x, i) => x === lib[i]); })()`), 'the region holds 3 banks, bank 2 = the dropped bank');
-    check(await ev(`__fm1.dt1 >= 112 && D50B.patchName(__fm1.banks[0], 0)`) === want, 'bank I by 112 DT1s: slot 11 holds the dropped patch');
+    check(await ev(`__fm1.dt1 === 112 && D50B.patchName(__fm1.banks[0], 0)`) === want, 'bank I by 112 DT1s, no other bank: slot 11 holds the dropped patch');
     check((await status()).endsWith('everything matches.'), 'read back: everything matches');
 
     // Send at once: one patch into bank I (stored and read back), one into card bank 2 (on the FM-1 until Write)
@@ -222,7 +222,7 @@ const FAKE = `(() => {
     await ev(`document.querySelectorAll('#tabs .tab')[1].click()`);
     await drag(`document.querySelectorAll('#libgrid .slot')[6]`, `document.querySelectorAll('#devgrid .slot')[2]`);
     const want6 = await ev(`document.querySelectorAll('#libgrid .slot')[6].querySelector('.t').textContent`);
-    check(await until(`document.getElementById('status').textContent.includes('kept until another bank is chosen')`, 20000), 'send at once, card bank 2: ' + await status());
+    check(await until(`document.getElementById('status').textContent.includes('playing on the FM-1, which keeps it')`, 20000), 'send at once, card bank 2: ' + await status());
     check(await ev(`__fm1.cur === 1 && D50B.patchName(__fm1.banks[1], 2) === ${JSON.stringify(want6)} && document.querySelectorAll('#devgrid .slot.chg').length === 1`),
       `card bank 2 slot 13 = ${want6} on the FM-1, amber until Write`);
     await ev(`document.getElementById('revert').click(); document.querySelectorAll('#tabs .tab')[0].click()`);
@@ -235,6 +235,15 @@ const FAKE = `(() => {
     check(await until(`document.getElementById('status').textContent.includes('STOP FIRST')`, 30000), 'the FM-1 playing: ' + await status());
     await ev(`__fm1.playing = false`);
     await click('#revert');
+
+    // a card bank the FM-1 has kept itself (the patch sent at once above) goes before the region's: Write puts the new one there by DT1
+    const dt1 = await ev('__fm1.dt1');
+    await drag(`[...document.querySelectorAll('#lib .bank')].find(b => b.title === ${JSON.stringify(files[1])})`, `document.querySelectorAll('#tabs .tab')[1]`);
+    await until(`!document.getElementById('write').disabled && document.getElementById('devinfo').textContent.includes('% full')`);
+    await writeTwice();
+    check(await until(`document.getElementById('status').textContent.startsWith('Written and read back')`, 120000) && (await status()).endsWith('everything matches.'), 'write over a card bank the FM-1 keeps: ' + await status());
+    check(await ev(`(async () => { const lib = D50B.readBank(new Uint8Array(await (await fetch('/__t/banks/' + ${JSON.stringify(files[1])}.split('/').map(encodeURIComponent).join('/'))).arrayBuffer())).raw;
+      return __fm1.kept.has(1) && __fm1.dt1 - ${dt1} === 112 && __fm1.banks[1].every((x, i) => x === lib[i]); })()`), 'that bank by 112 DT1s, no other');
 
     // backup into the folder, listed, restored (staged)
     await until(`!document.getElementById('backup').disabled`, 10000);

@@ -74,7 +74,7 @@ K4 bottom right, each with a bar for where it is in its range), and the patch an
 | FX | 1 REVERB: Type 1..33 (its name shows while it turns; 33 is Dragonfly Hall, shown in red), Level, Balance, Output Mode. 2 CHORUS: Type, Rate, Depth, Balance. 3 EQ: Low Freq, Low Gain, High Freq, High Gain. 4 EQ Q: High Q. 5 HALL (global, kept with SAVE): Size 10..50 m, Decay 0.2..10 s, Pre-delay 0..100 ms, Tone. 6 HALL 2: Early, Diffuse, Mod. HALL is a port of Dragonfly Hall Reverb (`d50/hall.h`, `third_party/dragonfly-hall/`) as reverb type 33, after the D-50's 32: a patch chooses it with its reverb type (stored in the patch, byte 30 = 32, by the FM-1's own WRITE and save), and the patch's balance and level apply to it as to any type. These two pages set the hall for every patch that uses it. A real D-50 has no type 33, so a dump (RQ1 answer, Bulk Dump.O) sends it as type 3, Large Hall. Saves made with the old global Reverb D-50 / HALL switch still load; the switch is ignored |
 | SEQ | CHASE: Mode, Level, Time, Chase on or off |
 | GLO | 1 SETUP: Output, Voices, Velocity Curve, Store. 2 MIDI: Channel, Omni, Control, Local. 3 MIDI 2: Separate, Upper Ch, Lower Ch, Pressure. 4 CLOCK: Source, BPM, Chase Sync, Delay Sync. 5 TUNE: Master Tune, Key Transpose. 6 DATA TRANSFER |
-| SAVE | Saves the patch, bank, octave, the LCD view, the MIDI settings, Master Tune and Key Transpose and the SETUP page; and bank 1, when SysEx changed it and it is not yet saved (below). Held 2 s: WRITE (below) |
+| SAVE | Saves the patch, bank, octave, the LCD view, the MIDI settings, Master Tune and Key Transpose and the SETUP page; and the bank, when SysEx changed it and it is not yet saved (below). Held 2 s: WRITE (below) |
 
 A button pressed again steps to its next page, and after the last back to the first. A knob on a partial's or a tone's page moves
 the byte in every partial or tone of the target by the same step, each within the D-50's range, so a patch keeps its own balance between
@@ -218,7 +218,7 @@ Without D-50 data on the FM-1, WSD and RQD are answered with RJC.
 | Address | What it is |
 | --- | --- |
 | `00 00 00` | The temporary area: the current patch's 448 bytes (upper partial 1 and 2, common, lower partial 1 and 2, common, patch; 64 bytes each). A DT1 or DAT here changes the sound at once. A byte above its parameter's maximum is skipped, as on a D-50 (the rest of the message is written). |
-| `02 00 00` | The internal memory: the bank chosen, 448 bytes a patch (64 patches, up to `03 60 00`). Bank 1 (the screen's I) is the D-50's internal memory and is kept in the flash (below); on another bank (a card, C) what is written lasts until another bank is chosen. |
+| `02 00 00` | The internal memory: the bank chosen, 448 bytes a patch (64 patches, up to `03 60 00`). Every bank is kept in the flash (below): bank 1 (the screen's I), the D-50's internal memory, and the others (C). Choose the bank first, on the panel or with CC 0 and a program change. |
 | `03 60 00` | The reverb data of a bulk dump, to `04 0E 7F` (a nibble a byte: the D-50's reverb types 17 to 32 for its reverb chip). Kept as the D-50 keeps it and sent back, after the patches when the whole memory is asked for (`02 00 00`, size `02 0F 00`), so a librarian's dump read back from the FM-1 is whole. The FM-1's reverb is a model and does not use it. On bank 1 kept in the flash with the patches; on a card until another bank is chosen. |
 | Anything else | Taken and ignored. The D-50 has no other area in SysEx: no system area, since its MIDI and function settings are not reachable by SysEx. |
 
@@ -245,17 +245,28 @@ Where the FM-1 differs from a D-50 (docs/D50-FIRMWARE.md):
 
 Bulk Dump and Bulk Dump.O always send the D-50's own size (`02 0F 00`); with no reverb data in the FM-1 (none was ever loaded by a dump) that part goes out as zeros, so a librarian that expects the whole memory takes it. The screen says Complete . when it is done, and Error Reject when the computer gave up (RJC) or asked for something else. Tried with D50 Librarian (one-way only: Bulk Dump.O and Bulk Load.O, issue #51); not against a real D-50. The card items of the D-50's menu have no counterpart.
 
-**Bank 1 is kept**, as a D-50 keeps its internal memory: what SysEx writes into it (the patches at `02 00 00` and the reverb data) is saved
-in the flash and is there after a power cycle, an update and new D-50 data. Until the first save it is the factory bank of your data file.
-The other banks are cards: what is written into one lasts until another bank is chosen.
+**Every bank is kept**, as a D-50 keeps its internal memory: what SysEx writes into the bank chosen (the patches at `02 00 00` and the reverb
+data) is saved in the flash and is there after a power cycle, an update and new D-50 data. Until its first save a bank is the one of your
+data file.
 
-- **Store Auto** (the default): it is saved by itself once SysEx has been quiet for 1.5 seconds after its last write into bank 1 (and no
-  Data Transfer is under way), so a whole dump is saved once. The screen says SAVING, then SAVED and Complete . on the LCD.
+- **Store Auto** (the default): the bank is saved by itself once SysEx has been quiet for 1.5 seconds after its last write into it (and no
+  Data Transfer is under way), so a whole dump is saved once. Choosing another bank saves it first. The screen says SAVING, then SAVED and
+  Complete . on the LCD. Several banks can be sent after each other, each with its bank select and program change before it: the FM-1 holds
+  the computer back while it saves.
 - **Store SAVE**: it is saved only when you press SAVE (the SAVE key lights while there is something to save). Choosing another bank first
   loses what was not saved.
 
-A save takes about a second; held notes end when it starts. It writes the flash in two copies, each time the older one, so a save cut short
-(the power, a new SysEx write) leaves the one before.
+Held notes end when a save starts. A save writes beside what the bank had before, so one cut short (the power, a new SysEx write) leaves that.
+
+The banks are packed: six like the D-50's own, each with the reverb data of a dump, take 18 of the 23 flash sectors there are, and a save
+needs room for one bank more. Banks that pack much worse may not all fit: the screen then says NO ROOM, and what the bank had before stays. Reset
+a bank that you do not need.
+
+**RESET** and **RESET ALL**, the last two items of the Data Transfer page (ours), set the bank chosen, or every bank, back to your data
+file's. What was written into it is gone. SAVE asks, and SAVE again within three seconds does it.
+
+Older firmware kept only bank 1. What it kept is still there after the update. Going back to it, it does not see the banks saved since, and
+saving bank 1 there writes over some of them.
 
 **Setup** (GLO, the first page): the FM-1's own settings, which a D-50 has not; kept with SAVE. K1 is **Output** (above), K4 **Store**, Auto or
 SAVE (above). K2 is **Voices**, the polyphony cap: each tone's voices at most, 1 to 16 (16 at start, the D-50's own: 16 notes in Whole, 8 a
@@ -265,9 +276,8 @@ measured): + makes a hard strike needed for the top velocities, - reaches them w
 top row's keys and MIDI in keep their velocity.
 
 **WRITE**, as the D-50's: **SAVE held 2 seconds** writes the current patch, with its edits (the edit pages', the joystick's, SysEx into the
-temporary area `00 00 00`), into its own place in bank 1 (I-11 .. I-88), and bank 1 is saved in the flash at once, whatever Store is. The
-screen says WRITE I-xy, SAVING, then SAVED, and the LCD Complete . A short press of SAVE saves the settings as before, on its release. Bank 1
-only: on a card the screen says ONLY TO BANK I (the cards are read-only).
+temporary area `00 00 00`), into its own place in the bank chosen, and the bank is saved in the flash at once, whatever Store is. The screen
+says WRITE I-xy (bank 1) or WRITE 2-xy to 6-xy, SAVING, then SAVED, and the LCD Complete . A short press of SAVE saves the settings as before, on its release.
 
 **For measuring** (`F0 7D 'S' 'F' 02 ... F7`, six bytes):
 

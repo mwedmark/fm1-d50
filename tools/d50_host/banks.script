@@ -1,0 +1,112 @@
+# Every bank written and kept (issue #112), on the whole app in fm1-base's host simulator (host/plat_host.c has the script's commands):
+#   python3 tools/build.py ../fm1-d50/fm1base --host        (in fm1-base; with your own D-50 data, six banks)
+#   fm1base/build/host/d50_host tools/d50_host/banks.script OUTDIR
+# The byte written is patch 11's name's first character, 02 03 00 in the bank; the RQ1 asks for it.
+wait 3000
+listen
+
+# SysEx into bank 3, Store Auto: saved by itself once SysEx is quiet
+midi B0 00 02
+midi C0 00
+wait 200
+sysex F0 41 00 14 12 02 03 00 11 6A F7
+wait 1000
+unsaid SAVED
+wait 1500
+said BANK 3 SAVED
+
+# into bank 6, which is left at once: saved first
+midi B0 00 05
+midi C0 00
+wait 200
+sysex F0 41 00 14 12 02 03 00 12 69 F7
+wait 100
+midi B0 00 01
+midi C0 00
+wait 100
+said BANK 6 SAVED
+
+# WRITE on bank 3's patch 16: the temporary area's 00 03 00 edited, SAVE held
+midi B0 00 02
+midi C0 05
+wait 200
+sysex F0 41 00 14 12 00 03 00 13 6A F7
+wait 200
+press SAVE
+wait 2300
+release SAVE
+wait 1000
+said WRITE 3-16 SAVED
+
+# bank 1, as before
+midi B0 00 00
+midi C0 00
+wait 200
+sysex F0 41 00 14 12 02 03 00 14 67 F7
+wait 2500
+said INTERNAL SAVED
+
+# after a power-off every bank has what was written into it
+power
+wait 3000
+midi B0 00 02
+midi C0 00
+wait 200
+sysex_out
+sysex F0 41 00 14 11 02 03 00 00 00 01 7A F7
+wait 50
+expect_sysex F0 41 00 14 12 02 03 00 11 6A F7
+sysex F0 41 00 14 11 02 14 40 00 00 01 29 F7
+wait 50
+expect_sysex F0 41 00 14 12 02 14 40 13 17 F7
+midi B0 00 05
+midi C0 00
+wait 200
+sysex_out
+sysex F0 41 00 14 11 02 03 00 00 00 01 7A F7
+wait 50
+expect_sysex F0 41 00 14 12 02 03 00 12 69 F7
+midi B0 00 00
+midi C0 00
+wait 200
+sysex_out
+sysex F0 41 00 14 11 02 03 00 00 00 01 7A F7
+wait 50
+expect_sysex F0 41 00 14 12 02 03 00 14 67 F7
+
+# the Data Transfer page's Reset Bank on bank 3: SAVE asks, and again after three seconds; SAVE twice does it
+listen
+midi B0 00 02
+midi C0 00
+wait 200
+tap GLO
+tap GLO
+tap GLO
+tap GLO
+tap GLO
+tap GLO
+wait 100
+turn K1 4
+wait 100
+tap SAVE
+wait 200
+said RESET 3? SAVE AGAIN
+wait 3200
+tap SAVE
+wait 200
+said RESET 3? SAVE AGAIN
+sysex_out
+sysex F0 41 00 14 11 02 03 00 00 00 01 7A F7
+wait 50
+expect_sysex F0 41 00 14 12 02 03 00 11 6A F7
+tap SAVE
+wait 300
+said BANK 3 RESET
+# the other banks stay
+midi B0 00 05
+midi C0 00
+wait 200
+sysex_out
+sysex F0 41 00 14 11 02 03 00 00 00 01 7A F7
+wait 50
+expect_sysex F0 41 00 14 12 02 03 00 12 69 F7

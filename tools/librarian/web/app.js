@@ -381,7 +381,9 @@ async function readFm1() {
     dev.tab = Math.min(dev.tab, dev.banks.length - 1);
     say(`Read ${banks.length} bank${banks.length > 1 ? 's' : ''} from the FM-1.`, 'ok');
     renderDev();
+    return true;
   } catch (e) { say('Reading failed: ' + e.message, 'bad'); } finally { dev.busy = false; }
+  return false;
 }
 function label(i) { return i ? String(i + 1) : 'I'; }
 function changed() { return dev.banks.length !== dev.orig.length || dev.banks.some((b, i) => !dev.orig[i] || !eq(b.raw, dev.orig[i])); }
@@ -426,7 +428,8 @@ function putBank(i, raw) { dev.banks[i].raw = raw.slice(); renderDev(); }
 
 // one patch at a time (the "Send at once" box): a DT1 of its 448 bytes into the bank's slot, the bank chosen first, then a program
 // change to it so it plays. Bank I keeps it (the FM-1 saves its internal memory): read back, the slot is no longer amber. A card bank
-// (2..9) holds it only until another bank is chosen: Write stores it in the data region.
+// (2..9) is kept the same way by a firmware since #112; an older one holds it only until another bank is chosen, so the slot stays
+// amber: Write stores it in the data region, with any firmware.
 const sendQ = [];
 let sending = false;
 async function sendSlot(i, p) {
@@ -448,7 +451,7 @@ async function sendSlot(i, p) {
           if (dev.orig[0]) dev.orig[0].set(patch, sp * PATCH);
           say(`Sent ${name}: stored in bank I.`, 'ok');
         } else say(`Sent ${name}, but it did not read back the same: try again or Write.`, 'bad');
-      } else say(`Sent ${name}: playing on the FM-1, kept until another bank is chosen. Write stores card banks (~2 min).`);
+      } else say(`Sent ${name}: playing on the FM-1, which keeps it (firmware since January 2027). With an older one, Write stores card banks (~2 min).`);
       renderDev();
     }
   } catch (e) { say('Sending failed: ' + e.message, 'bad'); } finally { sending = false; }
@@ -515,7 +518,6 @@ let armed = 0;
 async function write() {
   if (!changed()) return;
   const regionChg = dev.banks.length !== dev.orig.length || dev.banks.some((b, i) => i && (!dev.orig[i] || !eq(b.raw, dev.orig[i])));
-  const intChg = !dev.orig[0] || !eq(dev.banks[0].raw, dev.orig[0]);
   if (regionChg && !dev.fits) return say('The banks do not fit in the data region: take one out.', 'bad');
   if (regionChg) { try { await getData(); } catch (e) { return say('Banks 2..9 need the samples: ' + e.message, 'bad'); } }
   if (Date.now() - armed > 6000) {
@@ -527,21 +529,29 @@ async function write() {
   }
   armed = 0; $('write').textContent = 'Write changes to FM-1'; $('write').classList.remove('danger');
   dev.busy = true; ['write', 'read', 'backup'].forEach((id) => ($(id).disabled = true));
+  let has = dev.orig;                                          // the banks as the FM-1 has them
   try {
     if (regionChg) {
       await writeDataRegion();
       await sleep(3000);
+      has = await readAllBanks((n) => say(`Reading back: bank ${n}…`));
     }
-    if (intChg) {
-      await selectBank(0);
-      await sendDt1(INTERNAL, dev.banks[0].raw, 40, (k, n) => { say(`Writing bank I: ${k}/${n}`); progress((k * 100) / n); });
+    // bank I, and each card bank the FM-1 has kept itself (a firmware since #112: what SysEx or WRITE put there goes before the data
+    // region's): by DT1, which it keeps
+    for (let i = 0; i < dev.banks.length; i++) {
+      if (has[i] && eq(has[i], dev.banks[i].raw)) continue;
+      await selectBank(i);
+      await sendDt1(INTERNAL, dev.banks[i].raw, 40, (k, n) => { say(`Writing bank ${label(i)}: ${k}/${n}`); progress((k * 100) / n); });
       progress(null);
-      say('Bank I written (the FM-1 keeps it in its flash).', 'ok');
-      await sleep(1500);
+      say(`Bank ${label(i)} written (the FM-1 keeps it in its flash).`, 'ok');
+      await sleep(2500);                                       // (it saves once SysEx has been quiet for 1.5 s)
     }
+    const want = dev.banks.map((b) => b.raw);                  // (reading puts what the FM-1 has in their place)
     dev.busy = false;
-    await readFm1();
-    say('Written and read back from the FM-1: ' + (changed() ? 'it differs — check the amber slots.' : 'everything matches.'), changed() ? 'bad' : 'ok');
+    if (!(await readFm1())) return;                            // (it has said why)
+    const bad = want.map((raw, i) => (dev.banks[i] && eq(dev.banks[i].raw, raw) ? '' : label(i))).filter(Boolean);
+    const ok = !bad.length && dev.banks.length === want.length;
+    say('Written and read back from the FM-1: ' + (ok ? 'everything matches.' : bad.length ? `bank ${bad.join(', ')} differs.` : `it has ${dev.banks.length} banks, not ${want.length}.`), ok ? 'ok' : 'bad');
   } catch (e) {
     progress(null);
     say('Writing failed: ' + e.message, 'bad');

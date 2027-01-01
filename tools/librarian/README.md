@@ -20,10 +20,12 @@ in the browser and stay on your computer. Use Chrome or Edge (Web MIDI with SysE
   `− bank` change how many card banks the FM-1 holds (up to 9, as long as the data region has room; the meter shows it).
 - **Send at once** (on by default): each patch dropped on an FM-1 slot goes to the FM-1 straight away, one by one: its bank is
   chosen, the patch's 448 bytes go into the slot by DT1, and a program change plays it. In bank I the FM-1 keeps it (the page reads
-  the slot back and clears its amber mark); in a card bank (2..9) it lasts until another bank is chosen, and Write stores it.
+  the slot back and clears its amber mark). A card bank (2..9) is kept too by a firmware since #112; with an older one it lasts until
+  another bank is chosen, and Write stores it.
 - **Write changes to FM-1**: bank I (the internal memory) by DT1, kept in the FM-1's flash; banks 2..9 by writing the data region
   again, the samples and the banks, from the page (fm1-base's resource-region protocol, `web/fm1res.js`; about two minutes, with
-  the FM-1 stopped). Then the page reads the FM-1 back and says whether everything matches.
+  the FM-1 stopped). A card bank the FM-1 has kept itself goes before the data region's, so one that reads back different is then written
+  by DT1 as bank I is. Last the page reads the FM-1 back and says whether everything matches.
 - **Back up FM-1**: every bank read by RQ1 and saved as SysEx dumps with a `manifest.json` in `FM-1 backups/<date> FM-1/` inside
   the bank folder (the browser asks once for permission to write there). Without a folder the page can write into, the backup is
   downloaded as a `.zip` of the same files; unzip it into `FM-1 backups/` of your bank folder to keep it listed. The library lists

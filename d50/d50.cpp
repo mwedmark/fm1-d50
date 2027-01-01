@@ -324,7 +324,7 @@ void build_program(unsigned program)
 
 // The banks after the samples (tools/d50_pack.js). Version 2: one, its raw size and its raw deflate stream. Version 3 (fm1-base, issue #7):
 // the header's last word is the bank section's bytes, the section the banks' count, then each bank's raw size, deflated size and stream.
-// One bank is unpacked into RAM at a time (bank[]); a SysEx edit of it (#6) lasts until another bank is chosen.
+// One bank is unpacked into RAM at a time (bank[]); what SysEx writes into it (#6) the app keeps (#22, #112: bank_kept below).
 unsigned bank_count, bank_now;
 unsigned unpack_bank(const uint8_t *header, unsigned which)
 {
@@ -359,13 +359,13 @@ unsigned unpack_bank(const uint8_t *header, unsigned which)
     if (d50_inflate(bank, raw, b, deflated) != static_cast<int>(raw)) return 0;
     return raw / D50_PATCH_BYTES;
 }
-// Bank 0 is the internal memory (issue #22): the app's copy in the flash over the factory bank, when it has one (internal_load, with the
-// SysEx code below: the reverb data are there). The other banks as they are in the data.
-unsigned internal_load(unsigned factory_patches);
+// A bank from the app's copy in the flash, when it has one (issue #22, and every bank since #112: bank_kept, with the SysEx code below, as
+// the reverb data are there), else as it is in the data.
+unsigned bank_kept(unsigned which);
 unsigned load_bank(const uint8_t *header, unsigned which)
 {
-    const unsigned n = unpack_bank(header, which);
-    return which == 0 ? internal_load(n) : n;
+    const unsigned kept = bank_kept(which);
+    return kept ? kept : unpack_bank(header, which);
 }
 unsigned bind_bank(const uint8_t *header)
 {
@@ -910,7 +910,7 @@ void chase_clear()
 //   protocol, not yet checked against a real D-50.
 // Addresses are three 7-bit bytes, here one 21-bit number: the temporary area at 00 00 00 (448 bytes: upper partial 1, partial 2, common,
 // lower partial 1, partial 2, common, patch, 64 bytes each), internal memory at 02 00 00 (the bank, 448 bytes a patch, held in RAM: a
-// power cycle brings back the bank in the flash), and the reverb data at 03 60 00 - 04 0E 7F right after it (#69). Anything else is taken
+// power cycle brings back what the app kept, #22 and #112), and the reverb data at 03 60 00 - 04 0E 7F right after it (#69). Anything else is taken
 // and ignored.
 namespace {
 constexpr uint8_t kRoland = 0x41, kModel = 0x14, kRq1 = 0x11, kDt1 = 0x12;
@@ -920,7 +920,7 @@ constexpr unsigned kChunk = 256;                  // the data bytes of one DT1 o
 // The reverb data of a bulk dump (#69): 03 60 00 - 04 0E 7F, right after the 64 patches, 0x1780 SysEx bytes of a nibble each, low first,
 // kept as the D-50 keeps them (0x56C5: two a RAM byte, 3008 bytes: its reverb types 17..32, 16 x 188 coefficients for its reverb chip).
 // The engine cannot sound them (its reverb is a model, d5_effects.h), but they are kept, so that a librarian's dump read back from the
-// FM-1 has them. Only once a dump brought them (reverb_have), until another bank is chosen; a power cycle loses them, as the bank's edits.
+// FM-1 has them. Only once a dump brought them (reverb_have), with the bank (the app keeps them with it: #22, #112).
 constexpr uint32_t kReverbAt = kInternal + D50_BANK_PATCHES * D50_PATCH_BYTES, kReverbBytes = 0x1780;
 static_assert(kReverbAt == (3U << 14 | 0x60U << 7), "03 60 00");
 uint8_t reverb_data[kReverbBytes / 2U] D50_POOL;
@@ -928,16 +928,16 @@ static_assert(sizeof reverb_data == D50_REVERB_BYTES, "d50.h D50_REVERB_BYTES");
 bool reverb_have;
 bool in_reverb(uint32_t a) { return a >= kReverbAt && a - kReverbAt < kReverbBytes; }
 
-// The internal memory kept (issue #22, d50.h d50_internal_from): bank 0 from the app's copy, its reverb data with it. A bank change always
-// comes here (load_bank), so the reverb data of another bank's dump go (#69).
+// The banks kept (issues #22, #112, d50.h d50_internal_from): a bank from the app's copy, its reverb data with it. A bank change always
+// comes here (load_bank), so the reverb data of another bank's dump go (#69). 0: the app has no copy of it.
 d50_internal_reader internal_reader;
-unsigned internal_serial;                        // writes into the internal memory while bank 0 is current
-unsigned internal_load(unsigned factory_patches)
+unsigned internal_serial;                        // writes into the bank (02 00 00 and the reverb data)
+unsigned bank_kept(unsigned which)
 {
     reverb_have = false;
-    const unsigned got = internal_reader ? internal_reader(bank, reverb_data) : 0U;
+    const unsigned got = internal_reader ? internal_reader(which, bank, reverb_data) : 0U;
     reverb_have = (got & D50_INT_REVERB) != 0;
-    return (got & D50_INT_PATCHES) ? D50_BANK_PATCHES : factory_patches;
+    return (got & D50_INT_PATCHES) ? D50_BANK_PATCHES : 0U;
 }
 
 // A transfer the FM-1 itself started, as the D-50's Data Transfer menu does (d50_transfer): the item, and how it stands.
@@ -1026,7 +1026,7 @@ void write_at(uint32_t a, const uint8_t *d, unsigned len)
         if (a > xfer.next) xfer.gap = true;
         if (a + len > xfer.next) xfer.next = a + len;
     }
-    if (bank_now == 0 && a + len > kInternal && a < kReverbAt + kReverbBytes) ++internal_serial;   // (the internal memory changes: #22)
+    if (a + len > kInternal && a < kReverbAt + kReverbBytes) ++internal_serial;   // (the bank changes: #22, #112)
     for (unsigned i = 0; i < len; ++i) {
         if (in_reverb(a + i)) {                  // the reverb data (#69): a nibble, as the D-50 keeps it
             if (!reverb_have) memset(reverb_data, 0, sizeof reverb_data);
@@ -1349,7 +1349,7 @@ extern "C" int d50_bank(unsigned which)
     if (which == bank_now) return 1;
     const uint8_t *header = fm1_flash_map(0, D50_HEADER_BYTES);
     if (!header) return 0;
-    const unsigned n = load_bank(header, which); // (the reverb data were the last bank's: #69; bank 0's own come with it, #22)
+    const unsigned n = load_bank(header, which); // (the reverb data were the last bank's: #69; a kept bank's own come with it, #22)
     if (!n) {                                    // (a damaged bank: the one before, back)
         bank_patches = load_bank(header, bank_now);
         return 0;
@@ -1359,18 +1359,23 @@ extern "C" int d50_bank(unsigned which)
     if (program_now >= n) program_now = 0;
     return 1;                                    // (the caller then chooses the program: d50_program builds it)
 }
+extern "C" void d50_bank_again(void)
+{
+    const uint8_t *header = ready ? fm1_flash_map(0, D50_HEADER_BYTES) : nullptr;
+    if (header) bank_patches = load_bank(header, bank_now);
+}
 extern "C" void d50_internal_from(d50_internal_reader reader) { internal_reader = reader; }
 extern "C" unsigned d50_internal_serial(void) { return internal_serial; }
 extern "C" const uint8_t *d50_internal(const uint8_t **reverb)
 {
     if (reverb) *reverb = reverb_have ? reverb_data : nullptr;
-    return ready && bank_now == 0 && bank_patches == D50_BANK_PATCHES ? bank : nullptr;
+    return ready && bank_patches == D50_BANK_PATCHES ? bank : nullptr;
 }
 extern "C" int d50_write(void)
 {
     if (!d50_internal(nullptr)) return 0;
     memcpy(bank + program_now * D50_PATCH_BYTES, temp_patch, D50_PATCH_BYTES);
-    ++internal_serial;                           // (the app saves it: #22)
+    ++internal_serial;                           // (the app saves it: #22, #112)
     return 1;
 }
 extern "C" unsigned d50_programs(void) { return bank_patches ? bank_patches : 1U; }

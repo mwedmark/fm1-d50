@@ -127,7 +127,7 @@ static int32_t stereo[PLAYER_FRAMES * 2];
 static int16_t left_in[RS_HISTORY + PLAYER_FRAMES], right_in[RS_HISTORY + PLAYER_FRAMES];
 static uint32_t position = (uint32_t)(RESAMPLE_TAPS / 2 - 1) << 24;
 static unsigned silent = RS_HISTORY;
-static volatile int32_t program_asked = -1;  /* a program change from MIDI, for the main loop (building a program takes a while) */
+#include "midi_order.h"                      /* a program change from MIDI, for the main loop (building a program takes a while) */
 static volatile int32_t bank_asked = -1;     /* CC0 (bank select): the bank the next program change picks (issue #7) */
 static volatile uint32_t midi_count;
 static volatile uint8_t xrun_forgive;            /* the flash was just busy (int_step, #22): the blocks it cost are not the CPU guard's */
@@ -227,7 +227,7 @@ static void midi_msg(uint32_t st, uint32_t d1, uint32_t d2)
     case 0x90u: if (play) d50_note_ch(part, d1, d2); break;
     case 0x80u: if (play) d50_note_ch(part, d1, 0); break;
     case 0xE0u: if (play) d50_bend_ch(part, d1 | d2 << 7); break;
-    case 0xC0u: if (control) program_asked = (int32_t)d1; break;
+    case 0xC0u: if (control) ord_program((int32_t)d1, bank_asked, plat_midi_in_t24()); break;
     case 0xB0u:
         if (d1 == 120u || d1 == 123u) {      /* all sound off, all notes off: ours, a panic on any channel it plays (the D-50 ignores 120 and,
                                               * with omni on, 123) */
@@ -388,6 +388,7 @@ static volatile struct {                         /* the USB interrupt's (app_sys
 void app_sysex_byte(uint8_t b)                   /* every SysEx byte from USB, F0 and F7 too: USB interrupt (plat.h APP_SYSEX_BYTE) */
 {
     const uint32_t pos = sxisr.pos;
+    ord_byte(b, plat_ticks24());
     sxisr.bytes++;
     if (b == 0xF0u) {
         sxisr.f0++;
@@ -433,9 +434,17 @@ static void sxlog_frame(const uint8_t *p, uint32_t n)   /* every frame app_sysex
         }
     }
 }
+static void programs_asked(void);
 int app_sysex(const uint8_t *p, uint32_t n)
 {
     sxlog_frame(p, n);
+    if (n && p[0] == 0x41u) {                    /* (a program change that came before it first: midi_order.h) */
+        const uint32_t f = plat_lock();
+        midi_in();                               /* (one may wait for the audio interrupt yet) */
+        plat_unlock(f);
+        programs_asked();
+        ord_frame();
+    }
     if (d50_sysex(p, n))                         /* the D-50's own: DT1 and RQ1 (d50.h, issue #6); its answers go out in app_frame */
         return 1;
     if (n == 10u && p[0] == 0x7Du && p[1] == 'S' && p[2] == 'F' && p[3] == 2u && p[4] == 15u) {
@@ -526,6 +535,7 @@ int app_sysex(const uint8_t *p, uint32_t n)
 /* (the resource region's transfer is the restore's, so the backup is built: the settings are all it holds) */
 static void settings_load(void);
 static void tune_apply(void);
+static void bank_to(uint32_t b);
 int app_backup_playing(void) { return d50_voices_sounding() != 0u; }
 void app_backup_flush(void)
 {
@@ -537,7 +547,7 @@ void app_backup_restored(void)
 {
     xc_restored();                               /* (XCHORD off, its state from the restored record next time) */
     settings_load();
-    d50_bank(set.bank);
+    bank_to(set.bank);
     d50_program(set.program);
     tune_apply();
 }
@@ -651,171 +661,40 @@ static uint32_t res_stamp(void)
     return crc;
 }
 
-/* The internal memory kept (issue #22): bank 0 is the D-50's internal memory (the screen's I), and what SysEx writes into it (02 00 00, the
- * reverb data at 03 60 00 too) is kept in the flash, in PLAT_XDATA1, which an update and new D-50 data leave alone. Two copies, A and B; the
- * start reads the newer whole one (d50.h d50_internal_from), and without one bank 0 is the factory bank. A copy is INT_SECTORS sectors read
- * as one stream of INT_SPAN bytes a sector (0x000..0xEFF: bytes 0xF00..0xF07 of every sector in PLAT_XDATA1 stay erased, plat.h): a 32-byte
- * head, the 64 patches, the reverb data when a dump brought them. A save writes the other copy a sector at a time (int_step: an erase stops
- * the sound a moment, plat.h) and its head last, over a stream checked against RAM: a save cut short (the power, a new edit) leaves that copy
- * without a head, and the one before is read. */
-#define INT_MAGIC 0x49303544u                    /* "D50I" */
-#define INT_BASE PLAT_XDATA1_LO
-#define INT_SECTORS 9u
-#define INT_SPAN 0xF00u
-#define INT_HEAD 32u
-#define INT_PATCHES (D50_BANK_PATCHES * D50_PATCH_BYTES)
-#define INT_FULL (INT_HEAD + INT_PATCHES + D50_REVERB_BYTES)   /* the stream with the reverb data; without them it ends after the patches */
-_Static_assert(INT_FULL <= INT_SECTORS * INT_SPAN, "a copy holds the internal memory");
-_Static_assert(INT_BASE + 2u * INT_SECTORS * 0x1000u <= PLAT_XDATA1_HI, "two copies in PLAT_XDATA1");
-typedef struct {
-    uint32_t magic, seq;                         /* seq: the newer of the two copies has the greater (as a wrapping count) */
-    uint32_t bytes;                              /* the stream's, the head's included: INT_FULL, or without the reverb data */
-    uint32_t crc;                                /* CRC-32 of the stream after the head */
-    uint32_t rsv[3];
-    uint32_t head_crc;                           /* CRC-32 of the 28 bytes before it */
-} int_head_t;
-_Static_assert(sizeof(int_head_t) == INT_HEAD, "the head");
+/* The banks kept in the flash (issues #22, #112): bankstore.h has the images; here when a bank is saved, and what the screen says of it. */
+#include "bankstore.h"
+enum { XFER_RESET = 4, XFER_RESET_ALL, XFER_ITEMS };   /* the Data Transfer page's own items after the D-50's (d50.h D50_XFER_*): bank_reset */
 static struct {
-    int8_t now;                                  /* the copy that holds the internal memory, 0 (A) or 1 (B); -1 none: the factory bank */
-    int8_t step;                                 /* a save under way: the next sector of the other copy, INT_SECTORS its head; -1 none */
+    uint8_t ask;                                 /* asked for, SAVE again does it: of bank 1 .. (its number), of all (255); 0 none */
+    uint32_t ms;                                 /* when */
+} reset;
+static struct {
     uint8_t failed_on;                           /* a save of serial failed: not tried again until the next edit */
-    uint32_t seq;                                /* the copy's */
-    uint32_t saved;                              /* d50_internal_serial that the copy holds (0 at the start: what was read) */
+    uint32_t saved;                              /* d50_internal_serial that the flash holds (the bank as it was read, or saved) */
     uint32_t serial;                             /* a save's */
     uint32_t seen, seen_ms;                      /* the serial last seen, and when it changed (the quiet time before a save by itself) */
     uint32_t failed;
-} istore = {-1, -1, 0, 0, 0, 0, 0, 0, 0};
-static uint32_t int_addr(uint32_t copy, uint32_t at) { return INT_BASE + (copy * INT_SECTORS + at / INT_SPAN) * 0x1000u + at % INT_SPAN; }
-/* n bytes of a copy's stream from at, in pieces that do not cross a sector's INT_SPAN: into dst, or (dst 0) into the CRC *c. 0: not readable */
-static int int_walk(uint32_t copy, uint32_t at, uint32_t n, uint8_t *dst, uint32_t *c)
-{
-    while (n) {
-        const uint8_t *p = plat_data(int_addr(copy, at));
-        uint32_t run = INT_SPAN - at % INT_SPAN;
-        if (!p)
-            return 0;
-        if (run > n)
-            run = n;
-        if (dst) {
-            memcpy(dst, p, run);
-            dst += run;
-        } else {
-            *c = crc32_add(*c, p, run);
-        }
-        at += run;
-        n -= run;
-    }
-    return 1;
-}
-static int int_head(uint32_t copy, int_head_t *h)   /* the copy's head, if it is one */
-{
-    if (!int_walk(copy, 0, INT_HEAD, (uint8_t *)h, 0))
-        return 0;
-    return h->magic == INT_MAGIC && h->head_crc == ~crc32_add(0xFFFFFFFFu, h, INT_HEAD - 4u) &&
-           (h->bytes == INT_FULL || h->bytes == INT_HEAD + INT_PATCHES);
-}
-static int int_whole(uint32_t copy, int_head_t *h)  /* the copy has a head, and the stream its CRC */
-{
-    uint32_t c = 0xFFFFFFFFu;
-    return int_head(copy, h) && int_walk(copy, INT_HEAD, h->bytes - INT_HEAD, 0, &c) && ~c == h->crc;
-}
-static void int_pick(void)                       /* at the start: the newer whole copy */
-{
-    uint32_t k;
-    int_head_t h;
-    istore.now = -1;
-    for (k = 0; k < 2u; k++)
-        if (int_whole(k, &h) && (istore.now < 0 || (int32_t)(h.seq - istore.seq) > 0)) {
-            istore.now = (int8_t)k;
-            istore.seq = h.seq;
-        }
-}
-static unsigned int_reader(uint8_t *patches, uint8_t *reverb)   /* d50.h d50_internal_from: bank 0 from the copy */
-{
-    int_head_t h;
-    if (istore.now < 0 || !int_head((uint32_t)istore.now, &h) || !int_walk((uint32_t)istore.now, INT_HEAD, INT_PATCHES, patches, 0))
-        return 0;
-    if (h.bytes == INT_FULL && int_walk((uint32_t)istore.now, INT_HEAD + INT_PATCHES, D50_REVERB_BYTES, reverb, 0))
-        return D50_INT_PATCHES | D50_INT_REVERB;
-    return D50_INT_PATCHES;
-}
-static int int_write(uint32_t off, const uint8_t *src, uint32_t n)   /* through a buffer on the stack (plat_data_write: the source in RAM) */
-{
-    uint8_t b[256];
-    while (n) {
-        const uint32_t run = n < sizeof b ? n : (uint32_t)sizeof b;
-        memcpy(b, src, run);
-        if (plat_data_write(off, b, run) != 0)
-            return 0;
-        off += run;
-        src += run;
-        n -= run;
-    }
-    return 1;
-}
+} istore;
 static void int_forgive(void)                    /* (main loop, after the flash was busy) */
 {
     xrun_forgive_ms = plat_ms();
     xrun_forgive = 1;
 }
-/* A save's next step, main loop: a sector of the other copy erased and written, then its head. 0: more to do; 1: saved; -1: the flash
- * failed (or the stream did not read back as RAM has it); -2: given up, the internal memory changed or went (no harm: the copy has no head) */
+/* A save's next step, main loop: BST_MORE, BST_SAVED, BST_FAILED, BST_FULL; or INT_GONE, given up: the bank changed or went (no harm: the
+ * image before is the bank's still) */
+#define INT_GONE (-2)
 static int int_step(void)
 {
-    const uint8_t *rev, *pat = d50_internal(&rev);
-    const uint32_t to = istore.now == 0 ? 1u : 0u, bytes = rev ? INT_FULL : INT_HEAD + INT_PATCHES, k = (uint32_t)istore.step;
-    if (!pat || d50_internal_serial() != istore.serial) {
-        istore.step = -1;
-        return -2;
+    int r;
+    if (!d50_internal(0) || d50_internal_serial() != istore.serial) {
+        bst_stop();
+        return INT_GONE;
     }
-    if (k < INT_SECTORS) {
-        uint32_t lo = k * INT_SPAN, hi = lo + INT_SPAN, a;
-        int ok = 1;
-        istore.step++;
-        if (lo >= bytes)
-            return 0;                            /* (past the stream: nothing to write) */
-        if (hi > bytes)
-            hi = bytes;
-        ok = plat_data_erase(int_addr(to, lo)) == 0;
-        a = lo < INT_HEAD ? INT_HEAD : lo;       /* (the head's bytes stay erased: written last) */
-        if (ok && a < INT_HEAD + INT_PATCHES) {
-            const uint32_t e = hi < INT_HEAD + INT_PATCHES ? hi : INT_HEAD + INT_PATCHES;
-            ok = int_write(int_addr(to, a), pat + (a - INT_HEAD), e - a);
-            a = e;
-        }
-        if (ok && a < hi)
-            ok = int_write(int_addr(to, a), rev + (a - INT_HEAD - INT_PATCHES), hi - a);
-        int_forgive();
-        if (!ok) {
-            istore.step = -1;
-            return -1;
-        }
-        return 0;
-    }
-    {                                            /* the head, once the stream reads back as RAM has it */
-        int_head_t h;
-        uint32_t c = 0xFFFFFFFFu, f = 0xFFFFFFFFu;
-        istore.step = -1;
-        c = crc32_add(c, pat, INT_PATCHES);
-        if (rev)
-            c = crc32_add(c, rev, D50_REVERB_BYTES);
-        if (!int_walk(to, INT_HEAD, bytes - INT_HEAD, 0, &f) || f != c)
-            return -1;
-        memset(&h, 0, sizeof h);
-        h.magic = INT_MAGIC;
-        h.seq = istore.now < 0 ? 1u : istore.seq + 1u;
-        h.bytes = bytes;
-        h.crc = ~c;
-        h.head_crc = ~crc32_add(0xFFFFFFFFu, &h, INT_HEAD - 4u);
-        f = (uint32_t)int_write(int_addr(to, 0), (const uint8_t *)&h, INT_HEAD);
-        int_forgive();
-        if (!f || !int_head(to, &h))             /* (read back: a head) */
-            return -1;
-        istore.now = (int8_t)to;
-        istore.seq = h.seq;
+    r = bst_step();
+    int_forgive();
+    if (r == BST_SAVED)
         istore.saved = istore.serial;
-        return 1;
-    }
+    return r;
 }
 
 static int bound;                            /* the D-50's data found and the engine started */
@@ -823,8 +702,8 @@ void app_init(void)
 {
     plat_usb_audio_full(1);                  /* the USB recording at full level whatever MASTER says (app.h APP_USB_BOOST) */
     settings_load();
-    int_pick();                              /* the internal memory kept (#22): bank 0 from it, when there is one */
-    d50_internal_from(int_reader);
+    bst_boot();                              /* the banks kept (#22, #112): each from its image, when it has one */
+    d50_internal_from(bst_reader);
 #if FM1_CPU1
     plat_cpu2_set(1);                        /* the second core renders every second sounding voice (d50.cpp split_begin); else one core */
 #endif
@@ -931,9 +810,15 @@ static void transfer_stop(void)
     if (ui.xfer_on)
         d50_transfer_stop();
     ui.xfer_on = 0;
+    reset.ask = 0;
 }
+static void bank_reset(int all);
 static void transfer_start(void)
 {
+    if (ui.xfer_item >= XFER_RESET) {            /* (ours, after the D-50's four: #112) */
+        bank_reset(ui.xfer_item == XFER_RESET_ALL);
+        return;
+    }
     transfer_stop();
     if (d50_transfer(ui.xfer_item)) {
         ui.xfer_on = 1;
@@ -1030,7 +915,7 @@ static const gpage_t pages[P_PAGES] = {
     {"TUNE", G_GLO, CHIP_GLOBAL,
      {{"MASTER TUNE", W_SET, SET_TUNE, 1, 0, 100, S_TUNE}, {"TRANSPOSE", W_SET, SET_TRANSPOSE, 1, 0, 24, S_SIGNED}, K_NONE, K_NONE}},
     {"TRANSFER", G_GLO, CHIP_GLOBAL,                       /* the Data Transfer menu (d50.h d50_transfer): K1 the item, SAVE as Enter */
-     {{"DATA TRANSFER", W_SET, SET_XFER, 1, 0, 3, S_XFER}, {"SAVE", W_SET, SET_XSTATE, 1, 0, 2, S_XSTATE}, K_NONE, K_NONE}},
+     {{"DATA TRANSFER", W_SET, SET_XFER, 1, 0, XFER_ITEMS - 1, S_XFER}, {"SAVE", W_SET, SET_XSTATE, 1, 0, 2, S_XSTATE}, K_NONE, K_NONE}},
 };
 static const uint16_t target_part[4] = {0u, 64u, 192u, 256u};   /* upper 1, upper 2, lower 1, lower 2 in the temporary area */
 static const uint16_t target_tone[2] = {2u * 64u, 5u * 64u};
@@ -1267,7 +1152,7 @@ static void knob_edit(uint32_t slot, const knob_t *k, int32_t step)
         set.transpose = ui.transpose;
         break;
     case SET_XFER: {                             /* the item; another one ends a transfer under way */
-        uint32_t item = (uint32_t)clamp((int32_t)ui.xfer_item + (step > 0 ? 1 : -1), 0, 3);
+        uint32_t item = (uint32_t)clamp((int32_t)ui.xfer_item + (step > 0 ? 1 : -1), 0, XFER_ITEMS - 1);
         if (item != ui.xfer_item) {
             transfer_stop();
             ui.xfer_item = (uint8_t)item;
@@ -1584,61 +1469,66 @@ static void octave_step(int32_t by)
     set_dirty = 1;
 }
 
-/* The internal memory kept (#22, int_step above): by itself (the FM-1 Setup page's Store Auto, the default) once SysEx has been quiet
+/* The bank chosen kept (#22, #112, int_step above): by itself (the FM-1 Setup page's Store Auto, the default) once SysEx has been quiet
  * INT_QUIET_MS after its last write into it and no transfer of the Data Transfer page is under way, so a whole dump is saved once; or with
- * SAVE (Store SAVE). Leaving bank 0 saves first what Auto would have (with Store SAVE, what was not saved is lost, as on a card). */
+ * SAVE (Store SAVE). Another bank chosen saves first what Auto would have (with Store SAVE, what was not saved is lost). */
 #define INT_QUIET_MS 1500u
 static int int_dirty(void) { return d50_internal(0) && d50_internal_serial() != istore.saved; }
-static void write_place(char *t)                 /* "WRITE I-11" .. "WRITE I-88": the place a WRITE wrote (ui.write_to) */
+static void bank_name(char *t)                   /* "INTERNAL", or a card's "BANK 2" .. */
 {
-    const uint32_t p = ui.write_to - 1u;
-    text_cat(t, "WRITE I-");
-    t += text_len(t);
-    t[0] = (char)('1' + p / 8u);
-    t[1] = (char)('1' + p % 8u);
-    t[2] = 0;
+    text_cat(t, d50_current_bank() ? "BANK  " : "INTERNAL");
+    if (d50_current_bank())
+        t[text_len(t) - 1u] = (char)('1' + d50_current_bank());
+}
+static void int_say(const char *what)            /* of the bank; of a WRITE's place (ui.write_to), "WRITE I-11" .. "WRITE I-88", "WRITE 2-11" .. */
+{
+    char t[16] = "";
+    if (ui.write_to) {
+        const uint32_t p = ui.write_to - 1u;
+        text_cat(t, "WRITE I-11");
+        if (d50_current_bank())
+            t[6] = (char)('1' + d50_current_bank());
+        t[8] = (char)('1' + p / 8u);
+        t[9] = (char)('1' + p % 8u);
+    } else {
+        bank_name(t);
+    }
+    app_say(t, what);
 }
 static void int_result(int r)
 {
-    char t[16] = "";
-    if (r && ui.write_to)
-        write_place(t);
-    if (r)
-        ui.write_to = 0;
-    if (r == 1) {
+    if (r == BST_MORE)
+        return;
+    if (r == BST_SAVED) {
         istore.failed_on = 0;
-        app_say(t[0] ? t : "INTERNAL", "SAVED");
+        int_say("SAVED");
         ui.lcd_msg = LCD_MSG_COMPLETE;           /* (the LCD says it as the D-50 after a write) */
-    } else if (r == -1) {
+    } else if (r != INT_GONE) {
         istore.failed = istore.serial;
         istore.failed_on = 1;
-        app_say(t[0] ? t : "INTERNAL", "SAVE FAILED");
+        int_say(r == BST_FULL ? "NO ROOM" : "SAVE FAILED");
         ui.lcd_msg = LCD_MSG_ERROR;              /* (Error  Reject) */
     }
+    ui.write_to = 0;
 }
 static void int_save_start(void)
 {
+    const uint8_t *rev, *pat = d50_internal(&rev);
     uint32_t f;
-    if (istore.step >= 0 || !d50_internal(0))
+    if (bst.on || !pat)
         return;
     istore.serial = d50_internal_serial();
-    istore.step = 0;
+    bst_start(d50_current_bank(), pat, rev);
     f = plat_lock();
     d50_panic();                                 /* (the notes end: each step stops the sound a moment) */
     plat_unlock(f);
-    if (ui.write_to) {
-        char t[16] = "";
-        write_place(t);
-        app_say(t, "SAVING");
-    } else {
-        app_say("INTERNAL", "SAVING");
-    }
+    int_say("SAVING");
 }
-static void int_save_now(void)                   /* the whole save at once (before bank 0 is left) */
+static void int_save_now(void)                   /* the whole save at once (before the bank is left) */
 {
-    int r = 0;
+    int r = BST_MORE;
     int_save_start();
-    while (istore.step >= 0)
+    while (bst.on)
         r = int_step();
     int_result(r);
 }
@@ -1649,7 +1539,7 @@ static void int_poll(uint32_t now)               /* each main loop pass */
         istore.seen = s;
         istore.seen_ms = now;
     }
-    if (istore.step >= 0) {
+    if (bst.on) {
         int_result(int_step());
         return;
     }
@@ -1659,24 +1549,67 @@ static void int_poll(uint32_t now)               /* each main loop pass */
     int_save_start();
 }
 /* WRITE (#83), as the D-50's: SAVE held SAVE_LONG_MS writes the current patch with its edits (the temporary area) into its own place of
- * the internal memory (bank 1, I), and it is saved in the flash at once, whatever Store is. The cards are read-only. */
+ * the bank, whichever is chosen (#112), and the bank is saved in the flash at once, whatever Store is. */
 static void patch_write(void)
 {
-    if (istore.step >= 0)                        /* (a save under way first: the write is a new one after it) */
+    if (bst.on)                                  /* (a save under way first: the write is a new one after it) */
         int_save_now();
     if (!d50_write()) {
-        app_say("WRITE", "ONLY TO BANK I");
+        app_say("WRITE", "NO BANK");
         ui.lcd_msg = LCD_MSG_ERROR;
         return;
     }
     ui.write_to = (uint8_t)(d50_current_program() + 1u);
     int_save_start();
 }
-static void bank_to(uint32_t b)                  /* d50_bank, bank 0's edits kept first (Store Auto, or a save under way) */
+static void bank_to(uint32_t b)                  /* d50_bank, the edits of the bank that is left kept first (Store Auto, or a save under way) */
 {
-    if (b != d50_current_bank() && (istore.step >= 0 || (int_dirty() && !(set.setup & SETUP_STORE_SAVE))))
+    if (b == d50_current_bank())
+        return;
+    if (bst.on || (int_dirty() && !(set.setup & SETUP_STORE_SAVE)))
         int_save_now();
     d50_bank(b);
+    istore.saved = d50_internal_serial();        /* (the bank is as the flash has it) */
+    istore.failed_on = 0;
+}
+/* The Data Transfer page's own two items (#112): the bank chosen, or every bank, back to the data file's; what was written into it is gone.
+ * SAVE asks, SAVE again within RESET_ASK_MS does it. */
+#define RESET_ASK_MS 3000u
+static void bank_reset(int all)
+{
+    const uint32_t now = plat_ms(), here = d50_current_bank(), ask = all ? 255u : 1u + here;
+    uint32_t b, ok = 1, f;
+    char t[16] = "";
+    if (reset.ask != ask || now - reset.ms >= RESET_ASK_MS) {
+        reset.ask = (uint8_t)ask;
+        reset.ms = now;
+        text_cat(t, all ? "RESET ALL?" : "RESET 1?");
+        if (!all)
+            t[6] = (char)('1' + here);
+        app_say(t, "SAVE AGAIN");
+        ui.msg_until = now + RESET_ASK_MS;
+        return;
+    }
+    reset.ask = 0;
+    bst_stop();                                  /* (a save under way: of what goes now) */
+    f = plat_lock();
+    d50_panic();
+    plat_unlock(f);
+    for (b = 0; b < BST_BANKS; b++)
+        if (all || b == here)
+            ok = (uint32_t)bst_reset(b) && ok;
+    int_forgive();
+    ui.write_to = 0;
+    d50_bank_again();                            /* the bank from the data file, and its patch sounding */
+    d50_program(set.program);
+    istore.saved = d50_internal_serial();
+    istore.failed_on = 0;
+    if (all)
+        text_cat(t, "ALL BANKS");
+    else
+        bank_name(t);
+    app_say(t, ok ? "RESET" : "NOT RESET");
+    ui.lcd_msg = ok ? LCD_MSG_COMPLETE : LCD_MSG_ERROR;
 }
 
 static void program_step(int32_t to)         /* to: the patch over every bank, bank * 64 + program (the encoders walk them all) */
@@ -1690,6 +1623,18 @@ static void program_step(int32_t to)         /* to: the patch over every bank, b
     bank_to(set.bank);
     d50_program(set.program);
     ui.redraw = 1;
+}
+static void programs_asked(void)             /* MIDI's program change, when it is its turn (midi_order.h) */
+{
+    ord_asked_t a;
+    const uint32_t f = plat_lock();
+    const int got = ord_next(&a);
+    plat_unlock(f);
+    if (!got)
+        return;
+    if (a.bank < 0 || a.bank >= (int32_t)(d50_banks() ? d50_banks() : 1u))
+        a.bank = set.bank;                       /* (a bank there is not: the current one) */
+    program_step(a.bank * (int32_t)d50_programs() + a.program % (int32_t)d50_programs());
 }
 
 static void input(void)
@@ -1778,7 +1723,7 @@ static void input(void)
         patch_write();
         ui.redraw = 1;
     } else if (!(btn & 1u << B_SAVE) && (ui.btn & 1u << B_SAVE) && !ui.save_long) {
-        if (int_dirty())                         /* the internal memory too, when SysEx changed it (#22; then it says SAVED) */
+        if (int_dirty())                         /* the bank too, when SysEx changed it (#22; then it says SAVED) */
             int_save_start();
         if (settings_save() == 0) {
             set_dirty = 0;
@@ -1896,13 +1841,8 @@ static void input(void)
             app_say("PROG OUT", t);
         }
     }
-    if (program_asked >= 0) {
-        int32_t p = program_asked, b = bank_asked >= 0 ? bank_asked : (int32_t)set.bank;
-        program_asked = -1;
-        if (b >= (int32_t)(d50_banks() ? d50_banks() : 1u))
-            b = set.bank;                        /* (a bank there is not: the current one) */
-        program_step(b * (int32_t)d50_programs() + p % (int32_t)d50_programs());
-    }
+    ord_pass();
+    programs_asked();
     if (keys != ui.keys || btn != ui.btn)
         ui.redraw = 1;
     ui.keys = keys;
@@ -2083,7 +2023,7 @@ static void knob_text(const knob_t *k, int32_t v, char *t)
     static const char *const keymode[9] = {"WHOLE", "DUAL", "SPLIT", "SEP", "WHOL-S", "DUAL-S", "SPL-US", "SPL-LS", "SEP-S"};   /* 0x7C80 */
     static const char *const chase[3] = {"U-L", "U-L-L", "U-L-U"};                           /* (0x7B98) */
     static const char *const control[3] = {"B.CH", "G.CH", "MDEOFF"};                         /* (0x7CB6) */
-    static const char *const xfer[4] = {"DUMP", "LOAD", "DUMP.O", "LOAD.O"};                 /* d50.h D50_XFER_* */
+    static const char *const xfer[XFER_ITEMS] = {"DUMP", "LOAD", "DUMP.O", "LOAD.O", "RESET", "RESET ALL"};   /* d50.h D50_XFER_*, then ours (XFER_RESET ..) */
     static const char *const xstate[3] = {"START", "WAITING", "SENDING"};
     static const char notes[] = "C C#D D#E F F#G G#A A#B ";                                 /* 2 each (0x3F35) */
     /* the EQ's tables, 3 each (0x7B1D): the high Q 0..8, then the frequencies: the low 0..15 (Hz) from the first, the high 0..21 (kHz) from
@@ -2534,7 +2474,7 @@ void app_frame(void)
     }
     clock_poll();                                /* the CLOCK page's syncs (d50_sync) */
     d50_handshake_poll(now);                     /* (an ACK that never came in: the dump goes on after 200 ms) */
-    int_poll(now);                               /* the internal memory kept in the flash (#22) */
+    int_poll(now);                               /* the bank kept in the flash (#22, #112) */
     while (plat_sysex_room() >= D50_SYSEX_REPLY_MAX) {   /* an RQ1's answer, a DT1 at a time as the computer reads */
         static uint8_t f[D50_SYSEX_REPLY_MAX];
         uint32_t len = d50_sysex_reply(f);

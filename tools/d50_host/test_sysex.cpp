@@ -412,16 +412,18 @@ int main(int argc, char **argv)
         d50_transfer_stop();
     }
 
-    printf("The internal memory kept (#22): its serial, its bytes, bank 0 from the app's copy\n");
+    printf("The banks kept (#22, #112): the serial, the bytes, a bank from the app's copy\n");
     if (d50_banks() < 2U) {
         printf("  (skipped: the data has one bank)\n");
     } else {
         static uint8_t saved[D50_BANK_PATCHES * D50_PATCH_BYTES], saved_rev[D50_REVERB_BYTES];
-        static unsigned give, asked;
+        static unsigned give, asked, asked_for, give_to;
         struct R {
-            static unsigned read(uint8_t *p, uint8_t *r)
+            static unsigned read(unsigned which, uint8_t *p, uint8_t *r)
             {
                 ++asked;
+                asked_for = which;
+                if (which != give_to) return 0;
                 if (give & D50_INT_PATCHES) memcpy(p, saved, sizeof saved);
                 if (give & D50_INT_REVERB) memcpy(r, saved_rev, sizeof saved_rev);
                 return give;
@@ -469,12 +471,30 @@ int main(int argc, char **argv)
         for (unsigned i = 0; i < sizeof saved_rev; ++i) saved_rev[i] = static_cast<uint8_t>(i * 7U);
         give = D50_INT_PATCHES | D50_INT_REVERB;
         d50_internal_from(&R::read);
+        asked = 0;
         d50_bank(1);
-        check(d50_internal(nullptr) == nullptr, "bank 1: no internal memory");
-        check(d50_write() == 0, "d50_write on bank 1 (a card): nothing");
-        const unsigned s1 = d50_internal_serial();
-        send(msg(kDt1, body, true));
-        check(d50_internal_serial() == s1, "a DT1 into bank 1: the serial stays");
+        mem = d50_internal(&rev);
+        check(asked == 1U && asked_for == 1U && mem && memcmp(mem, saved, sizeof saved) != 0 && rev == nullptr,
+              "bank 1: the reader asked for it, no copy: the data's own, no reverb data");
+        {
+            const unsigned s1 = d50_internal_serial();
+            send(msg(kDt1, body, true));
+            check(d50_internal_serial() == s1 + 1U && mem[384] == other, "a DT1 into bank 1: the serial moves, the byte is there");
+            d50_program(3);
+            spec_done = spec_serial;
+            send(msg(kDt1, [] { Bytes b; b.put(0).put(0).put(0).put(1); return b; }(), true));
+            check(d50_write() == 1 && d50_internal_serial() == s1 + 2U && !memcmp(mem + 3U * D50_PATCH_BYTES, d50_patch_bytes(), D50_PATCH_BYTES),
+                  "d50_write on bank 1: its place 14 is the temporary area");
+            d50_bank_again();
+            check(mem[384] != other || other == factory, "d50_bank_again: bank 1 as the data has it");
+            give_to = 1;
+            d50_bank_again();
+            check(d50_internal(&rev) == mem && !memcmp(mem, saved, sizeof saved) && rev && !memcmp(rev, saved_rev, sizeof saved_rev),
+                  "and from a copy, once the reader has one: its patches and reverb data");
+            give_to = 0;
+            d50_program(0);
+            spec_done = spec_serial;
+        }
         asked = 0;
         d50_bank(0);
         mem = d50_internal(&rev);
