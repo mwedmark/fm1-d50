@@ -50,6 +50,12 @@ Good to know:
 - **New data over old.** Writing a different file replaces the data; writing the same file again does nothing.
 - **Back to M-VAVE's firmware:** the page has "Back to the stock firmware" at the bottom (you download M-VAVE's `FM-1.fwsc` yourself).
 
+## Your banks on the FM-1
+
+Open <https://mwedmark.github.io/fm1-d50/librarian/> (Chrome or Edge). Pick the folder with your D-50 banks, press **Connect FM-1** and
+**Read FM-1**, and back up what is there with **Back up FM-1**. Then drag patches or whole banks onto the FM-1's. Your files stay in your
+browser. What each button does: [tools/librarian/README.md](tools/librarian/README.md).
+
 ## If something goes wrong
 
 | What you see | What it means |

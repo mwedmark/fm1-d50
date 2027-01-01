@@ -3,7 +3,7 @@
 # a tag vX.Y builds the release X.Y and publishes it as that tag's GitHub release.
 #
 # The browser emulator (issue #40) is built beside it, and a push to main publishes it on GitHub Pages
-# (https://mwedmark.github.io/fm1-d50/).
+# (https://mwedmark.github.io/fm1-d50/), with the install page (install/, issue #45) and the librarian (librarian/, issue #129).
 #
 # No D-50 data is ever on GitHub (Roland's PCM ROM and the banks stay on the maintainer's computer). The runner builds without the
 # resource region (resources_var: the file named in fm1.toml is not there), so the package and the emulator carry no Roland data. The firmware reads
@@ -91,6 +91,14 @@ jobs:
           rm -rf fm1base/build/emu/o2 fm1base/build/emu/web
           if find fm1base/build/emu -name '*.fmd5' -o -name '*.syx' | grep -q .; then echo 'D-50 data in the page'; exit 1; fi
           ls -l fm1base/build/emu
+      - name: The librarian (issue #129)
+        run: |
+          set -euo pipefail
+          # tools/librarian as a static site with this run's emulator in it, at /librarian/ beside the emulator; build_web.py refuses
+          # D-50 data, and the next step looks through the whole site once more
+          python3 tools/librarian/build_web.py
+          cp -r tools/librarian/dist fm1base/build/emu/librarian
+          ls -l fm1base/build/emu/librarian
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
         with:
           name: packages

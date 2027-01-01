@@ -394,7 +394,7 @@ function renderDev() {
     const isChg = !dev.orig[i] || !eq(b.raw, dev.orig[i]);
     d.className = 'tab' + (i === dev.tab ? ' sel' : '') + (isChg ? ' chg' : '');
     d.textContent = label(i) + (isChg ? ' •' : '');
-    d.title = i ? `card bank ${i + 1} (the data region)` : 'bank I: the internal memory';
+    d.title = i ? `card bank ${i + 1}` : 'bank I: the internal memory';
     d.onclick = () => { dev.tab = i; renderDev(); };
     d.ondragover = (e) => { if (drag && drag.kind === 'bank') { e.preventDefault(); d.classList.add('over'); } };
     d.ondragleave = () => d.classList.remove('over');

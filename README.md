@@ -318,6 +318,10 @@ of this repository.
 **[INSTALL.md](INSTALL.md) is the guide for anyone else:** the emulator in the browser, the firmware from the
 [install page](https://mwedmark.github.io/fm1-d50/install/), and the firmware with your own D-50 data.
 
+**[The librarian](https://mwedmark.github.io/fm1-d50/librarian/)** is a web page for the banks (Chrome or Edge): hear your own D-50 banks in the
+emulator, put patches and whole banks on the FM-1, and back up what it has. Nothing is uploaded
+([tools/librarian/](tools/librarian/README.md)).
+
 The firmware is built with fm1-base's tools from the `fm1base/` folder and installed over USB with fm1-base's installer. The steps, the flash
 layout and the measurements are in [FM1-BASE.md](FM1-BASE.md).
 
@@ -339,7 +343,7 @@ layout and the measurements are in [FM1-BASE.md](FM1-BASE.md).
   `fm1base/xc_d50.c`, the XCHORD mode around them.
 - `tools/`: `d50_pack.js` (the data), `d50_host/` (the engine on a PC: renders and tests), `ci/` (the GitHub build),
   `vst_rig/` (the A/B rig and test suite against the D-50 plugin), `bank_picker/` (an install page that builds the data
-  from your own banks), `to_koa.py` (banks to the plugin's bank files), `librarian/` (a local librarian: your banks, a preview in
+  from your own banks), `to_koa.py` (banks to the plugin's bank files), `librarian/` (the librarian page: your banks, a preview in
   the emulator, drag and drop onto the FM-1's banks, backup and restore).
 - `rescue_tools/`: stock firmware back onto an FM-1 that does not start (`fm1_rescue.py`, with M-VAVE's V15, `FM-1_015.fwsc`).
 
